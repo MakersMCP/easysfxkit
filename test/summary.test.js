@@ -282,6 +282,7 @@ test("the calls in SOUNDS.md name a file in the folder the run was started in fr
       [start, "."],
       [link, "."],
       [`${start}/media`, "./media"],
+      [`${link}/media`, "./media"],
       [`${link}/in/-x "y"`, './in/-x "y"'],
       [inner, "./in"],
       ["in", "in"],
@@ -311,18 +312,19 @@ test("the calls in SOUNDS.md name a file in the folder the run was started in fr
   });
 });
 
-test("a file under thousands of folders costs SOUNDS.md little: each folder on its way is looked at once", linked, async () => {
-  await started(async ({ link, outside }) => {
-    const deep = "a/".repeat(1900);
-    for (const [given, named] of [[link, "."], [outside, outside]]) {
+test("a file under 1,800 folders, half of them not there, costs SOUNDS.md little", { skip: process.platform !== "linux" && "a path this long is Linux's" }, async () => {
+  await started(async ({ start, link, outside, inner }) => {
+    const deep = "a/".repeat(900);
+    for (const at of [path.join(start, "in"), outside]) fs.mkdirSync(path.join(at, deep), { recursive: true });
+    for (const [given, named] of [[`${link}/in`, "./in"], [inner, "./in"], [outside, outside]]) {
       const result = await ran({});
-      result.options.video = `${given}/${deep}a.mp4`;
+      result.options.video = `${given}/${deep}${deep}a.mp4`;
       // The time this thread itself ran, which a busy machine does not lengthen.
       const before = process.threadCpuUsage();
       const page = soundsMarkdown(result);
       const { user, system } = process.threadCpuUsage(before);
-      assert.ok(page.includes(`{"video": "${named}/${deep}a.mp4"`), given);
-      assert.ok(user + system < 2000000, `${(user + system) / 1000} ms`);
+      assert.ok(page.includes(`{"video": "${named}/${deep}${deep}a.mp4"`), given);
+      assert.ok(user + system < 2000000, `${given}: ${(user + system) / 1000} ms`);
     }
   });
 });

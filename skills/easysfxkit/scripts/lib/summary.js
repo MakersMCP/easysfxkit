@@ -134,12 +134,15 @@ function belowStart(file) {
   }
   return names;
 }
-// A folder's path with every link on it followed, whether the folder is there yet or not.
+// A folder's path with every link on it followed, whether the folder is there yet or not:
+// the real path of the nearest one above it that is there, and the names below that.
 function followed(folder) {
+  let there = folder;
+  while (!fs.existsSync(there) && path.dirname(there) !== there) there = path.dirname(there);
   try {
-    return fs.realpathSync.native(folder);
+    return path.join(fs.realpathSync.native(there), path.relative(there, folder));
   } catch {
-    return path.dirname(folder) === folder ? folder : path.join(followed(path.dirname(folder)), path.basename(folder));
+    return folder;
   }
 }
 // How a call in SOUNDS.md names a file. SOUNDS.md stays with the video and goes to other
