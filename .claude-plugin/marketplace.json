@@ -1,0 +1,33 @@
+{
+  "name": "easysfxkit",
+  "description": "easysfxkit: clicks, keys and other small sounds on the exact moments of a finished demo video.",
+  "owner": {
+    "name": "Emin Budak"
+  },
+  "plugins": [
+    {
+      "name": "easysfxkit",
+      "description": "Puts clicks, keys and other small sounds, made by its own code, on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is, and shows every moment on a sheet.",
+      "version": "0.1.0",
+      "source": "./",
+      "skills": [
+        "./skills/easysfxkit"
+      ],
+      "author": {
+        "name": "Emin Budak"
+      },
+      "homepage": "https://github.com/MakersMCP/easysfxkit",
+      "repository": "https://github.com/MakersMCP/easysfxkit",
+      "license": "MIT",
+      "keywords": [
+        "skills",
+        "sound-effects",
+        "sfx",
+        "video",
+        "audio",
+        "screen-recording",
+        "demo-video"
+      ]
+    }
+  ]
+}

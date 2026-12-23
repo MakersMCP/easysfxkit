@@ -1,0 +1,73 @@
+name: Publish to npm
+
+on:
+  release:
+    types: [created]
+
+jobs:
+  test:
+    # The same tests as on every push, with Node.js 22 alone, on Ubuntu
+    # 22.04's ffmpeg 4.4 (the oldest easysfxkit works with), on Ubuntu 24.04's
+    # 6.1 and on ubuntu-latest's; nothing is published unless all of them
+    # pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    # GitHub's own limit would let one that hangs go on for six hours.
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      # Ubuntu's servers can be slow: it took a sibling kit 18 minutes once.
+      - name: Install ffmpeg
+        timeout-minutes: 30
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
+
+      - name: Test
+        run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install latest npm
+        run: npm install -g npm@latest
+
+      - name: Check the tag matches the version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME#v}" = "$version" || { echo "Release tag $GITHUB_REF_NAME does not match package.json version $version"; exit 1; }
+          for file in .claude-plugin/marketplace.json .claude-plugin/plugin.json .codex-plugin/plugin.json plugin.json gemini-extension.json; do
+            found="$(node -p "const m = require('./$file'); (m.plugins ? m.plugins[0] : m).version")"
+            test "$found" = "$version" || { echo "$file says $found, package.json says $version"; exit 1; }
+          done
+
+      - name: Publish with provenance
+        run: npm publish --provenance --access public

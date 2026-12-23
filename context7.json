@@ -1,0 +1,10 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "easysfxkit",
+  "description": "Put clicks, keys and other small sounds on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is. Every sound is made by its own code.",
+  "folders": ["skills/easysfxkit"],
+  "rules": [
+    "Write the parameters as one JSON object into a new file and run the kit with --params-once and that file's path alone.",
+    "easysfxkit does not find moments by itself: give times in add, a moments file, or leave easyscreenshotkit's steps.json beside the video. Run it with look first where nobody knows the times."
+  ]
+}

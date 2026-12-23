@@ -1,0 +1,4 @@
+node_modules/
+easysfxkit-*/
+.t/
+.DS_Store

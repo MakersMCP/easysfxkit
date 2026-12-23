@@ -1,0 +1,41 @@
+{
+  "name": "easysfxkit",
+  "version": "0.1.0",
+  "description": "Put clicks, keys and other small sounds on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is. Every sound is made by its own code.",
+  "license": "MIT",
+  "author": "Emin Budak",
+  "homepage": "https://github.com/MakersMCP/easysfxkit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MakersMCP/easysfxkit.git"
+  },
+  "bugs": "https://github.com/MakersMCP/easysfxkit/issues",
+  "bin": {
+    "easysfxkit": "skills/easysfxkit/scripts/easysfxkit.js"
+  },
+  "main": "skills/easysfxkit/scripts/easysfxkit.js",
+  "files": [
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [
+    "sound-effects",
+    "sfx",
+    "video",
+    "audio",
+    "screen-recording",
+    "demo-video",
+    "ffmpeg",
+    "agent-skills",
+    "claude-code",
+    "codex",
+    "cursor"
+  ]
+}

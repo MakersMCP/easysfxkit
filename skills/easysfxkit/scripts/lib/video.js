@@ -1,0 +1,85 @@
+"use strict";
+
+// The finished video: the new sound coded, and the picture copied beside it,
+// packet for packet, never encoded again.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { RAW, run, flowing, opening } = require("./audio");
+const { packetsOf } = require("./packets");
+const { mark, HOLDS } = require("./probe");
+const version = require("./version");
+
+// The sound each container takes: how a file of it alone is named, ffmpeg's
+// name for that file's format, and the arguments that write it. AAC at 256 kb/s
+// with the fast coder on every ffmpeg: at 192, and with twoloop, the default
+// since 5.0, the coder's own noise lifts the peaks of a sharp sound further
+// (kit lessons 2.14). Without intensity stereo, which at this rate saves nothing:
+// in a noise that is alike on both sides it turned a click a little to one side
+// into peaks 5 dB higher than the sound had, and none of the ceiling's lowering
+// helped.
+const SOUND = {
+  mp4: { name: (name) => `${name}.m4a`, format: "mov", args: ["-c:a", "aac", "-aac_coder", "fast", "-aac_is", "0", "-b:a", "256k"] },
+  webm: { name: (name) => `${name}.webm`, format: "matroska", args: ["-c:a", "libopus", "-b:a", "256k"] },
+};
+
+// The samples, an iterable of Buffers, coded into a file of sound alone, by its
+// name from its own folder.
+async function encode(samples, file) {
+  const name = path.basename(file);
+  const { args } = Object.values(SOUND).find((kind) => name === kind.name(name.slice(0, name.lastIndexOf("."))));
+  await run(["-v", "error", ...RAW, ...args, "-n", name], samples, { writes: name, cwd: path.dirname(file) });
+}
+
+// HEVC in an MP4 is tagged hvc1, the tag QuickTime, Safari and iOS play.
+const tagOf = (info) => (info.container === "mp4" && info.codec === "hevc" ? ["-tag:v", "hvc1"] : []);
+
+// The video's picture alone, as ffmpeg copies it into the container the result
+// goes into, as an iterable of Buffers.
+const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input, "-map", "0:V:0", "-c", "copy", ...tagOf(info), ...HOLDS[info.container], "pipe:1"]);
+
+// The video's picture, copied, over `sound`, a file encode() wrote, copied too,
+// as `out`. The picture is moved so that its first frame is at 0 with the sound.
+// The comment says that the kit made it and names no file; no other tag of the
+// video's, its chapters or its timecode go along, as they are the user's and
+// the file goes out to people. An MP4 has its index first, so it plays as it
+// downloads.
+//
+// Opus starts 6.5 ms before its first sample. An ffmpeg before 5, as the 4.4.2
+// of Ubuntu 22.04, takes that off the time of a sound it copies into a WebM and
+// moves all of the file later instead, so the picture came 7 ms after its sound.
+// Where the picture does not start at 0 the file is written once more, with the
+// sound given that much later.
+async function mux(info, sound, out) {
+  await lay(info, sound, out, 0);
+  if (info.container !== "webm") return;
+  const late = await startOf(out, info.container);
+  if (late < LATE) return;
+  fs.rmSync(out);
+  await lay(info, sound, out, late);
+}
+// Two ticks of a WebM's clock, in seconds.
+const LATE = 0.002;
+
+// When the picture of a file mux() wrote starts, in seconds.
+async function startOf(file, container) {
+  const { packets, unit } = await packetsOf(["-v", "error", "-copyts", "-f", SOUND[container].format, "-i", path.basename(file), "-map", "0:V:0", "-c", "copy", "-frames:v", "1"], null, { cwd: path.dirname(file) });
+  return packets.length ? packets[0].at * unit : 0;
+}
+
+// Writes the file, the sound `later` seconds after its own time.
+async function lay(info, sound, out, later) {
+  await run(
+    [
+      ...["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input],
+      ...["-itsoffset", later.toFixed(6), "-f", SOUND[info.container].format, "-i", path.basename(sound)],
+      ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
+      ...(info.container === "mp4" ? ["-movflags", "+faststart"] : []),
+      ...["-n", path.resolve(out)],
+    ],
+    null,
+    { writes: path.resolve(out), cwd: path.dirname(sound) },
+  );
+}
+
+module.exports = { SOUND, copyOf, encode, mux };
