@@ -16,6 +16,8 @@ The parameters go as one JSON object in a file, here job.json, which `--params-o
 
 Putting such sounds under a finished video by hand means finding the frame of each click, dropping a sound on it, turning it down until it lies under the music, and doing all of it again when the cut changes. easysfxkit takes the list of moments, puts a sound on each to within a fraction of a frame, sets how loud it is by what is heard at that place, and draws a sheet with a card for each moment, so that a wrong one is seen before anyone listens.
 
+easysfxkit is one of the kits of [MakersMCP](https://github.com/MakersMCP/makersmcp), one MCP server that brings them all to your agent. MakersMCP is also hosted at `https://mcp.makersmcp.com/v1`, where easysfxkit's tools, `add_sound_effects` and `plan_sound_effects`, run on makersmcp.com with nothing to install. Add that address to your AI app as a remote MCP server, which some apps call a custom connector. The first time, the app opens the MakersMCP sign-in in your browser: sign in with Google, GitHub or a code by email and allow the app, and if you are new, the same steps make your free account. There the tools take no paths on your computer: give them the video, and a `moments.json` or `steps.json` where you have one, as a link or as a file an earlier job made, and they hand back links to the files they make, which anyone with the link can download for a limited time after the job ends, so save what you need right away. On makersmcp.com it runs on Ubuntu 24.04 with FFmpeg 9.0.2. The hosted MakersMCP has a Free plan and Pro, a paid plan with higher limits, and [makersmcp.com/setup](https://makersmcp.com/setup/) says which apps can sign in and what a free account gives. On your own machine easysfxkit stays free and open source, with no account and no key, as below.
+
 ## Where the moments come from
 
 This version does not find moments by itself. It is told where they are, in one of these ways:
@@ -56,7 +58,7 @@ With moments, as from `add` or a `steps.json`, `"look": true` writes their list,
 
 - Node.js 22 or newer.
 - ffmpeg 4.4 or newer, Ubuntu 22.04's 4.4.2 included. easysfxkit does not use ffprobe, and it needs no video encoder, as the picture is copied. A video that comes back as a WebM needs ffmpeg's Opus encoder, libopus; an ffmpeg without it is told before any work, with the command that makes an MP4 copy. Set `FFMPEG_PATH` to use another build, as its whole path or a name on your PATH. easysfxkit looks for ffmpeg in the whole folders of PATH only, never in an empty entry of it, `.` or any other relative one.
-- Linux, where it is tested with Node.js 22 and 24: on Ubuntu 22.04 with its ffmpeg 4.4.2, on Ubuntu 24.04 with its ffmpeg 6.1 and on GitHub's ubuntu-latest runner, on every push and before every release. This release has also run on Ubuntu 26.04 with ffmpeg 8.0 and 9.0. It is written for macOS and Windows as well: this release ran once on Windows Server 2025 and an earlier build of the same day once on macOS 15 (arm64), both on 2026-12-23.
+- Linux, where it is tested with Node.js 22 and 24: on Ubuntu 22.04 with its ffmpeg 4.4.2, on Ubuntu 24.04 with its ffmpeg 6.1 and on GitHub's ubuntu-latest runner, on every push and before every release. This release has also run on Ubuntu 26.04 with ffmpeg 8.0 and 9.0. It is written for macOS and Windows as well: 0.1.1, as npm gives it, ran once on macOS 15 (arm64) and once on Windows Server 2025, on 2026-12-23.
 - Room on the disk. A ten minute video of 80 MB needed 0.5 GB while it ran and left 0.2 GB of files, of which `effects.wav` takes 11.5 MB a minute. The files of the run before stay until the new ones are in place, so there has to be room for both.
 - Memory: that video, 1920 by 1068 with music and 690 sounds, took 0.55 GB at most, node and ffmpeg together, and 43 seconds on a desktop. A look at a whole ten minute video of that size took 0.27 GB and 62 seconds, or 88 where the file has one key frame, as it is read twice: for what changes, then for the pictures.
 - No network, no browser, no API key and no npm dependency. easysfxkit reads files on your disk, and nothing leaves your machine.
@@ -256,6 +258,13 @@ The video is read as what it holds, never by its name: MP4, M4V, MOV, 3GP, WebM,
 - A picture that neither an MP4 nor a WebM holds as it is, such as ProRes, or that of most WMV, DV, old FLV and old 3GP files, is refused, and the refusal gives the ffmpeg command that makes a copy that works.
 - A video easysfxkit made is refused, as its effects are in its sound already: give the video it was made from.
 - The sounds are the ones it makes. It takes no sound files of yours and has no music.
+
+## See also
+
+- [easyscreenshotkit](https://github.com/MakersMCP/easyscreenshotkit) records a demo video of a website, with the `steps.json` easysfxkit reads.
+- [voiceoverfit](https://github.com/MakersMCP/voiceoverfit) fits a voice to a video, each line on its step or scene.
+- [musicfit](https://github.com/MakersMCP/musicfit) fits a music track to a video cut and lays it under a voice.
+- [launch-film](https://github.com/MakersMCP/launch-film) turns a site into a short launch film, with sounds of its own.
 
 ## License
 
