@@ -11,6 +11,7 @@ const { LIB } = require("./helpers");
 const { demo, stepsJson, gathered, refusal, loud, why, again } = require("./helpers-moments");
 const { listOf, readList, spread, seeds } = require(path.join(LIB, "list"));
 const { BYTES } = require(path.join(LIB, "json"));
+const VERSION = require(path.join(LIB, "version"));
 
 const info = demo();
 // The list a run of that call writes.
@@ -31,7 +32,7 @@ const no = (list) => {
 test("a list says whose video it is by its picture, in the shape every list has, and reads back as the same moments, once and twice", async () => {
   const run = await gathered({ add: ["5", "12.3-14.1 slide", "3 enter", "20-21 keys 12"], skip: "2, 5.3", kinds: "clicks,keys,cuts", keyboard: "mechanical" }, { given: stepsJson() });
   const list = again(listOf(run));
-  assert.deepEqual({ ...list, moments: 0 }, { kit: "easysfxkit", version: 1, made: "0.1.0", video: { file: "demo.mp4", width: 1920, height: 1080, fps: 30, frames: 714, picture: "0".repeat(64) }, moments: 0 });
+  assert.deepEqual({ ...list, moments: 0 }, { kit: "easysfxkit", version: 1, made: VERSION, video: { file: "demo.mp4", width: 1920, height: 1080, fps: 30, frames: 714, picture: "0".repeat(64) }, moments: 0 });
   const back = read(list);
   assert.deepEqual(back, run.moments);
   assert.deepEqual(read(again(listOf({ ...run, moments: back }))), run.moments);
