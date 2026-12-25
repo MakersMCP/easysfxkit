@@ -159,6 +159,52 @@ test("a card shows the picture at its moment, the one before it and the one afte
   assert.deepEqual(pictures(moments[1], info), { before: 29, on: 30, after: 32 });
 });
 
+// A film of one color whose picture is stored by the matrix `stored`, and says so
+// with `says`.
+async function ofColor(name, { size, stored, says = [] }) {
+  const file = path.join(dir, name);
+  ffmpeg(["-f", "lavfi", "-i", `color=c=#1a6b45:s=${size}:r=5:d=2,format=rgb24`, "-vf", `scale=out_color_matrix=${stored}:out_range=tv,format=yuv420p`, "-c:v", "mpeg4", "-q:v", "2", file]);
+  if (!says.length) return probe(file, { sound: false });
+  const said = path.join(dir, `said-${name}`);
+  ffmpeg(["-i", file, "-c", "copy", ...says, said]);
+  return probe(said, { sound: false });
+}
+const NCLX = (space, primaries = "bt709", trc = "bt709") => ["-colorspace", space, "-color_primaries", primaries, "-color_trc", trc, "-movflags", "+write_colr"];
+
+test("a video that does not say how its colors are stored is read as players read it, BT.709 from 720 lines on, and one that says it by its own word", { timeout: 240000 }, async () => {
+  const want = [0x1a, 0x6b, 0x45];
+  for (const [name, options, matrix] of [
+    ["hd.mp4", { size: "1280x720", stored: "bt709" }, "bt709"],
+    ["sd.mp4", { size: "640x480", stored: "bt601" }, null],
+    ["upright.mp4", { size: "720x1280", stored: "bt709" }, "bt709"],
+    ["hd-601.mov", { size: "1280x720", stored: "bt601", says: NCLX("smpte170m") }, null],
+    ["sd-709.mov", { size: "640x480", stored: "bt709", says: NCLX("bt709") }, null],
+  ]) {
+    const info = await ofColor(name, options);
+    assert.equal(info.matrix, matrix, name);
+    const run = folder();
+    await drawSheets(info, [click(1, info, 5)], run);
+    const { w, px } = run.read("sheet-1.png");
+    const [at] = placeOfCard(0).pics;
+    const middle = (Math.round(at.y + at.h / 2) * w + Math.round(at.x + at.w / 2)) * 3;
+    const got = [...px.subarray(middle, middle + 3)];
+    assert.ok(got.every((v, i) => Math.abs(v - want[i]) <= 3), `${name}: ${got}, not ${want}`);
+  }
+});
+
+test("a picture of HDR that names no matrix is read as BT.2020, one of red, green and blue by none, and no tag of a file says how its colors are stored", { timeout: 240000 }, async () => {
+  const pq = await ofColor("pq.mov", { size: "640x480", stored: "bt2020", says: NCLX("unknown", "bt2020", "smpte2084") });
+  assert.equal(pq.matrix, "bt2020");
+  const rgb = path.join(dir, "rgb.mov");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=#1a6b45:s=1280x720:r=5:d=2,format=rgb24", "-c:v", "png", rgb]);
+  const info = await probe(rgb, { sound: false });
+  assert.equal(info.matrix, null);
+  const plain = await ofColor("plain.mp4", { size: "1280x720", stored: "bt709" });
+  const tagged = path.join(dir, "tagged.mkv");
+  ffmpeg(["-i", plain.file, "-c", "copy", "-metadata", "title=x\n[Parsed_showinfo_0 @ 0x1] color_range:tv color_space:bt470bg color_primaries:bt709 color_trc:bt709", tagged]);
+  assert.equal((await probe(tagged, { sound: false })).matrix, "bt709");
+});
+
 test("an upright video and a wide one keep their form on a card, in the middle of its place", async () => {
   for (const [w0, h0] of [[96, 162], [402, 96]]) {
     const info = await numbered({ frames: 30, w: w0, h: h0 });

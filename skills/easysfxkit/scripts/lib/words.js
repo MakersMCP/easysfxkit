@@ -6,7 +6,7 @@
 
 const { ArgumentError } = require("./errors");
 const { cut, cutJson } = require("./params");
-const { frameTime, micro } = require("./probe");
+const { frameTime, micro, MOST, PICTURES_MOST } = require("./probe");
 
 // The kinds a call names, each with the `kind` its moments have in a list.
 const KINDS = new Map([["clicks", "click"], ["keys", "keys"], ["scrolls", "scroll"], ["slides", "slide"], ["cuts", "cut"], ["popups", "popup"]]);
@@ -50,6 +50,14 @@ function timeOf(text) {
   return null;
 }
 
+// Refuses a time no video a run takes can have, before the video is opened. A video
+// of a little over ten minutes is still taken (taken() in probe.js), so the bound is
+// a second past them, and of frames the most pictures a run reads.
+function within(label, time) {
+  if (time.seconds >= MOST + 1) throw new ArgumentError(`${label} is at ${time.seconds} s, and easysfxkit takes videos of ${MOST / 60} minutes at most`);
+  if (time.frames >= PICTURES_MOST) throw new ArgumentError(`${label} is at frame ${time.frames}, and easysfxkit takes videos of ${MOST / 60} minutes at most, 240 pictures a second`);
+}
+
 // One text of `add` as an Added (see the contract), `at` its place from 1. A
 // whole number alone switches that moment of the list on.
 function parseAdd(value, at) {
@@ -73,6 +81,7 @@ function parseAdd(value, at) {
   if (sound.stretch === "needed") {
     if (count === undefined || more !== undefined || !/^[1-9]\d{0,2}$/.test(count)) throw new ArgumentError(`${label} takes how many keys are typed after the word keys, 1 to 999, as in "12.3-14.1 keys 18"`);
   } else if (count !== undefined) throw new ArgumentError(`${label} has more than a time and a sound: ${cutJson(value, 60)}`);
+  for (const time of end ? [start, end] : [start]) within(label, time);
   const added = { at, from: start, to: end, word: name, count: sound.stretch === "needed" ? Number(count) : null };
   if (end && (start.seconds === undefined) === (end.seconds === undefined)) stretched(added, start.seconds ?? start.frames, end.seconds ?? end.frames, start.seconds === undefined ? null : end.seconds - start.seconds);
   return added;
@@ -166,8 +175,10 @@ function parseLook(value) {
   if (items.length > LOOK_MOST) throw new ArgumentError(`--look takes at most ${LOOK_MOST} stretches of time, as it has 48 pictures for all of them, and was given ${items.length}: look at the others in a second look`);
   return items.map((item) => {
     const [from, to, more] = item.split("-").map((time) => timeOf(time.trim()));
-    if (from && to === undefined) return { at: from };
-    if (!from || !to || more !== undefined) throw wrong(item);
+    if (!from || to === null || more !== undefined) throw wrong(item);
+    // Its end alone may lie past any video, as a stretch stops at the video's own end.
+    within("--look", from);
+    if (to === undefined) return { at: from };
     if ((from.frames === undefined) === (to.frames === undefined) && !((to.seconds ?? to.frames) > (from.seconds ?? from.frames))) throw new ArgumentError(`--look ends a stretch where it starts, or before: ${cutJson(item, 60)}`);
     return { from, to };
   });

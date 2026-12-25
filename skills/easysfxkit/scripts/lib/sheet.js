@@ -177,13 +177,14 @@ const endOf = (info, n) => {
   return next < 0 ? clockOf(info, n) + 1 : clockOf(info, next);
 };
 // The pictures `chosen` takes, up to the time `end`, w by h in `format`, for one
-// output of a call; `clock` is the last of its filters.
-const taking = (chosen, end, { w, h }, format, clock) => ["-map", "0:V:0", "-vf", [`trim=end=${end.toFixed(6)}`, `select=${chosen}`, `scale=${w}:${h}:flags=area`, `format=${format}`, clock].join(",")];
+// output of a call; `clock` is the last of its filters, and `matrix` what its colors
+// are read by, where the video does not say (matrixOf() in probe.js).
+const taking = (chosen, end, { w, h }, format, clock, matrix = null) => ["-map", "0:V:0", "-vf", [`trim=end=${end.toFixed(6)}`, `select=${chosen}`, `scale=${w}:${h}:flags=area${matrix ? `:in_color_matrix=${matrix}` : ""}`, `format=${format}`, clock].join(",")];
 // As raw points: one picture every thousand seconds on a clock of its own, so that
 // none is left out or given twice. ffmpeg writes a picture again for as long as it
 // lasts in the video, which at six a second is four times at a rate of 25, and
 // -fps_mode, which would stop that, is not in every ffmpeg.
-const written = (chosen, end, size, format) => [...taking(chosen, end, size, format, `settb=1,setpts=N*${SPACE}`), "-r", `1/${SPACE}`, "-f", "rawvideo"];
+const written = (chosen, end, size, format, matrix) => [...taking(chosen, end, size, format, `settb=1,setpts=N*${SPACE}`, matrix), "-r", `1/${SPACE}`, "-f", "rawvideo"];
 // And the times of the same pictures, to the millionth of a second on the file's own
 // clock, in the new file `name`, which cameIn() reads. With a rate (-r) for it ffmpeg 8
 // writes a line for each millionth of a second.
@@ -233,7 +234,7 @@ async function readGroup(info, numbers, list, start, take) {
   const chosen = those(numbers.map((n) => clockOf(info, n)));
   const end = endOf(info, numbers[numbers.length - 1]);
   const each = pieces(size.w * size.h * 3, take);
-  await ffmpeg([...LENIENT, ...start, ...opening(info.file).input, ...written(chosen, end, size, "rgb24"), "pipe:1", ...timed(chosen, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
+  await ffmpeg([...LENIENT, ...start, ...opening(info.file).input, ...written(chosen, end, size, "rgb24", info.matrix), "pipe:1", ...timed(chosen, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
   return cameIn(info, list);
 }
 
