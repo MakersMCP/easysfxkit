@@ -14,6 +14,7 @@ const path = require("node:path");
 const { getSystemErrorMap } = require("node:util");
 const { spawn } = require("node:child_process");
 const { CHUNK, breathe } = require("./breathe");
+const { chunksOf } = require("./chunks");
 const { programPath, placesOf, isBare, wholePath } = require("./program");
 const { damaged, boxes, inColor, plain, failure, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
 const { tell } = require("./media");
@@ -717,7 +718,7 @@ const num = (x) => String(Number(x.toFixed(2)));
 // sign.
 async function taken(stdout, each, hands, alive) {
   const closed = (err) => err.code === "ERR_STREAM_PREMATURE_CLOSE";
-  const chunks = stdout[Symbol.asyncIterator]();
+  const chunks = chunksOf(stdout);
   for (;;) {
     const { done, value } = await chunks.next().catch((err) => (closed(err) ? { done: true } : Promise.reject(err)));
     if (done) return;
