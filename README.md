@@ -77,6 +77,7 @@ easysfxkit-demo/
 
 - The picture is copied, never encoded again: the video has the same pictures at the same distances, and starts with the first of them. A video that was turned on a phone stays turned.
 - VP8, and VP9 or AV1 from a WebM or a Matroska file, come back as `video.webm` with Opus. Every other picture comes back as `video.mp4` with AAC.
+- A silent recording of a screen in WebM or Matroska, as a browser makes it, can say how long its last picture stands by the file's length alone: the video then runs to there, and a sound can lie on that last screen.
 - The sound is encoded once more, at 256 kb/s, as the effects are in it now. Its loudness is not touched. A mono sound becomes two equal sides.
 - The video's title, place and other tags, its chapters, its timecode and its subtitles are left out. The new file carries one comment, which says that easysfxkit made it and names no file.
 - A card shows the picture at its moment, the one just before and the one just after, with the part that changed enlarged where one is found. There are eight cards on a sheet and twelve sheets at most; SOUNDS.md lists every moment.

@@ -44,7 +44,7 @@ const withParams = (params, options = {}) => cli(["--params", "-"], { ...options
 // The video as a Probe a test makes up, for what reads one and opens no file.
 function probed({ seconds = 10, fps = 25, steady = true } = {}) {
   const frames = Math.round(seconds * fps);
-  return { keys: [0], file: "/abs/demo.mp4", name: "demo.mp4", container: "mp4", codec: "h264", width: 1920, height: 1080, seconds, start: 0, fps, steady, frames, times: Float64Array.from({ length: frames }, (_, i) => Math.round((i / fps) * 1e6) / 1e6), picture: "0".repeat(64), sound: null, channels: 0, sounds: 0, subtitles: 0, made: false };
+  return { keys: [0], file: "/abs/demo.mp4", name: "demo.mp4", container: "mp4", codec: "h264", width: 1920, height: 1080, seconds, stands: null, start: 0, fps, steady, frames, times: Float64Array.from({ length: frames }, (_, i) => Math.round((i / fps) * 1e6) / 1e6), picture: "0".repeat(64), sound: null, channels: 0, sounds: 0, subtitles: 0, made: false };
 }
 
 // The most + in one row of an expression, whatever parentheses it stands in. In a

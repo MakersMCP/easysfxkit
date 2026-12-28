@@ -75,7 +75,7 @@ const MARK = /^easysfxkit \S+: effects laid under this picture$/;
 
 // The codecs of the sound streams and of the subtitle streams of the video
 // that `input` opens (see opening() in audio.js), each in the order of its
-// kind. framecrc is given them beside the picture, and no packet of any
+// kind, and whether it holds a second picture track (`more`). framecrc is given them beside the picture, and no packet of any
 // (-fs 1), from past the end of the video (-ss), as ffmpeg 8 else reads on
 // to the first line of a subtitle, however late it comes. It takes no sound
 // whose sample rate ffmpeg does not know, as one that starts late in an
@@ -89,9 +89,9 @@ async function beside(input) {
     if (err.unstarted || err.stopped) throw err;
     return null;
   };
-  const all = await heads("0:V:0", "0:a?", "0:s?").catch(failed);
+  const all = await heads("0:V", "0:a?", "0:s?").catch(failed);
   const codecs = (kind) => all.filter((stream) => stream.media_type === kind).map((stream) => stream.codec_id);
-  if (all) return { sounds: codecs("audio"), subtitles: codecs("subtitle") };
+  if (all) return { sounds: codecs("audio"), subtitles: codecs("subtitle"), more: codecs("video").length > 1 };
   const each = async (kind) => {
     const found = [];
     while (found.length < STREAMS_MOST) {
@@ -106,7 +106,7 @@ async function beside(input) {
     }
     return found;
   };
-  return { sounds: await each("a"), subtitles: await each("s") };
+  return { sounds: await each("a"), subtitles: await each("s"), more: (await each("V")).length > 1 };
 }
 
 // What framecrc wrote of the streams `args` give it, as text.
@@ -134,20 +134,40 @@ async function commentOf(input) {
   return "";
 }
 
-// How long the video that `input` opens says it is, in seconds, as ffmpeg
-// lists it, or 0: read for the words of a refusal alone, and only where one
-// line gives it, as a tag's key can hold another.
-async function saysItHolds(input) {
+// What ffmpeg lists of the video that `input` opens, "" where it cannot.
+async function listed(input) {
   try {
-    const { stderr } = await run(["-v", "info", "-nostats", ...input, "-map", "0:V:0", "-c", "copy", "-fs", "1", "-f", "framecrc", "pipe:1"]);
-    const lines = stderr.match(/^ *Duration: .*$/gm) || [];
-    const time = lines.length === 1 && /: (\d+):(\d\d):(\d\d(?:\.\d+)?)/.exec(lines[0]);
-    return time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : 0;
+    return (await run(["-v", "info", "-nostats", ...input, "-map", "0:V:0", "-c", "copy", "-fs", "1", "-f", "framecrc", "pipe:1"])).stderr;
   } catch (err) {
     if (err.unstarted || err.stopped) throw err;
-    return 0;
+    return "";
   }
 }
+
+// How long that says the video is, in seconds, or 0: only where one line gives
+// it, as a tag's key can hold another.
+function lengthIn(text) {
+  const lines = text.match(/^ *Duration: .*$/gm) || [];
+  const time = lines.length === 1 && /: (\d+):(\d\d):(\d\d(?:\.\d+)?)/.exec(lines[0]);
+  return time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : 0;
+}
+const saysItHolds = async (input) => lengthIn(await listed(input));
+
+// The same of a Matroska or a WebM, or 0 where ffmpeg wrote it into a pipe, as
+// what makes a clip on a server may: it leaves the length of the film it read
+// in there, however short a part of it the clip is. Such a file names ffmpeg as
+// what wrote it and gives no length of its picture alone, which ffmpeg writes
+// into every file it can go back in.
+async function ownLength(input) {
+  const text = await listed(input);
+  const [read] = text.split(/^(?:Stream mapping:|Output #0,)/m);
+  return /^ +encoder *: Lavf/im.test(read) && !/^ +DURATION *: \d/m.test(read) ? 0 : lengthIn(text);
+}
+
+// What ffmpeg's reader of Matroska and WebM says of one whose bytes go wrong
+// part way, as a copy that broke off in a file that had its whole size from the
+// start: a line of its own, whatever it met. Of a whole one it says nothing.
+const AMISS = /^\[(?:in#\d+\/)?matroska,webm @ [^\]\n]+\] /m;
 
 // What ffmpeg says, on a line of its own, of a picture it finds no size of,
 // as where a file stops before it says, or where what says it is damaged:
@@ -395,9 +415,19 @@ async function probe(file, { sound = true } = {}) {
   const container = containerOf(picture.codec_id, format);
   await holds(file, input, container);
   if (sound && container === "webm") await opusReady(file);
-  const [{ sounds, subtitles }, comment, size, channels] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input), channelsOf(input)]).catch((err) => {
+  const [{ sounds, subtitles, more }, comment, size, channels] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input), channelsOf(input)]).catch((err) => {
     throw err.stopped || err.unstarted || err.message.startsWith("Cannot read") ? err : new Error(`Cannot read ${file}: ${err.message}`);
   });
+  // A recording of the screen with no sound, as a browser makes it, holds a picture
+  // where the screen changed and says of none how long it is shown: the last can
+  // have stood until the recording was over, which a web app then writes into the
+  // file as its length, counted from the clock's 0. The video runs to there, where a
+  // moment on that last screen was refused as past its end. Not by a length that is
+  // an hour more, as a wrong one can state days, nor by that of a file whose bytes go
+  // wrong.
+  const silent = format === "matroska" && !sounds.length && !subtitles.length && !more && !AMISS.test(ownLines(said, at));
+  const whole = silent ? (await ownLength(input)) - Math.max(0, start) : 0;
+  const stands = whole > seconds + 0.5 && whole <= seconds + 3600;
   // After sizeOf(), so that one ffmpeg alone holds pictures. By the lines the file
   // stores, whichever way it is turned to be shown.
   const matrix = await matrixOf(input, Number((picture.dimensions || "").split("x")[1]));
@@ -415,7 +445,10 @@ async function probe(file, { sound = true } = {}) {
     codec: picture.codec_id,
     ...size,
     matrix,
-    seconds: micro(seconds),
+    seconds: micro(stands ? whole : seconds),
+    // When its last picture comes, where the file's length alone says how long that
+    // one stands, else null.
+    stands: stands ? since(times[times.length - 1]) : null,
     start,
     fps: steady ? nominal(places / span) : frames / seconds,
     steady,
@@ -455,15 +488,17 @@ function frameAt(info, time) {
 // than the frame, and what counts is where the frame falls, on the picture that is
 // up then.
 function frameTime(info, n) {
-  if (!info.skipped) return info.times[n] ?? Math.max(info.seconds, n / info.fps);
+  // Past the last picture lies the video's end, or a last screen that stands on.
+  if (!info.skipped) return info.times[n] ?? (info.stands === null ? Math.max(info.seconds, n / info.fps) : n / info.fps);
   const at = micro(n / info.fps);
   const k = frameAt(info, at);
   // The time of the frame's own picture, where it has one, as the file rounds it.
   return [info.times[k], info.times[k + 1]].find((t) => Math.abs(t - at) < 0.25 / info.fps) ?? at;
 }
-// The frame at a time, by that count: the last that has begun.
+// The frame at a time, by that count: the last that has begun. Where the rate is not
+// steady it is a picture's own number, also on a last screen that stands on.
 function frameNumber(info, time) {
-  if (!info.skipped) return frameAt(info, time);
+  if (!info.skipped && !(info.steady && info.stands !== null && time > info.stands)) return frameAt(info, time);
   const n = Math.round(time * info.fps);
   return n && frameTime(info, n) > time + 0.0005 ? n - 1 : n;
 }

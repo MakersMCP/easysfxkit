@@ -79,11 +79,15 @@ function spread(count, from, to, seed) {
 // has for a stretch (words.js).
 const fits = (count, seconds) => count === 1 || count <= Math.ceil(seconds * FASTEST - 1e-6);
 
+// The latest a letter may start, as a sound has to start inside the video: on the
+// last picture, or a frame before the end of a last screen that stands on by the
+// file's length alone (probe()'s `stands`).
+const latest = (info) => (info.stands === null ? info.times[info.frames - 1] : Math.max(info.stands, info.seconds - 1 / info.fps));
+
 // `count` letters over the stretch of a moment, all of them
-// `letter`, which then ends on its last one: on the last picture at the latest,
-// as a sound has to start inside the video.
+// `letter`, which then ends on its last one, at `latest` at the latest.
 function typeOut(count, m, info, seedFor) {
-  m.end = count === 1 ? m.time : micro(Math.min(m.end, Math.max(m.time, info.times[info.frames - 1])));
+  m.end = count === 1 ? m.time : micro(Math.min(m.end, Math.max(m.time, latest(info))));
   m.endFrame = frameNumber(info, m.end);
   m.keys = spread(count, m.time, m.end, m.seed).map((time, i) => {
     const frame = frameNumber(info, time);
@@ -91,7 +95,7 @@ function typeOut(count, m, info, seedFor) {
   });
 }
 // Whether that many keys may be typed in the stretch a moment has for them.
-const roomFor = (count, m, info) => fits(count, Math.min(m.end, info.times[info.frames - 1]) - m.time);
+const roomFor = (count, m, info) => fits(count, Math.min(m.end, latest(info)) - m.time);
 
 // A moment with its members in the order every list has them, and only those
 // its kind has.
@@ -242,4 +246,4 @@ function listOf({ info, moments }) {
   };
 }
 
-module.exports = { readList, listOf, moment, typeOut, roomFor, seeds, spread, fits, quiet, unusable, isObject, whole, SOUNDS, LONG, SURE, MOMENTS_MOST, LETTERS_MOST, NUMBER_MOST };
+module.exports = { readList, listOf, moment, latest, typeOut, roomFor, seeds, spread, fits, quiet, unusable, isObject, whole, SOUNDS, LONG, SURE, MOMENTS_MOST, LETTERS_MOST, NUMBER_MOST };

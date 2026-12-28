@@ -104,6 +104,7 @@ async function lay(info, track, moments, { level, keysLevel }, run) {
 
   const notes = [];
   if (info.subtitles) notes.push(`The video's subtitles are not in the new one`);
+  if (info.stands !== null) notes.push(`The video's last picture comes at ${info.stands.toFixed(2)} s and stands to its end at ${info.seconds.toFixed(2)} s, and only the length the file states says so`);
   for (const alone of [false, true]) {
     const back = gave.filter((one) => one.held > 1 && one.alone === alone).map((one) => one.held);
     if (back.length) notes.push(`${back.length === 1 ? "One sound was" : `${back.length} sounds were`} held back by more than 1 dB, up to ${back.reduce((a, b) => Math.max(a, b), 0).toFixed(1)} dB, as ${alone ? `the effects by themselves are too loud there for ${CEILING} dBTP: a lower level lets them through whole` : `the video's own sound leaves no room for more under ${CEILING} dBTP`}`);

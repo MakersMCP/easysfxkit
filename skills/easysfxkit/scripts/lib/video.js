@@ -50,7 +50,23 @@ const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info
 // moves all of the file later instead, so the picture came 7 ms after its sound.
 // Where the picture does not start at 0 the file is written once more, with the
 // sound given that much later.
+//
+// A last picture that stands on by the file's length alone (probe()'s `stands`) ends
+// in an MP4 with the time the video's own packet gives it, so that the picture ended
+// before the sound: the copy says there how long it stands, with the times of every
+// packet named beside it, as setts by itself puts a packet's decoding time in the place
+// of the time it is shown at. ffmpeg 4.4's setts sets no length: the picture then ends
+// before the sound, and Chrome holds its last one until the sound is over.
 async function mux(info, sound, out) {
+  const holds = info.stands !== null && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(eq(N,${info.frames - 1}),${info.seconds}/TB-PTS,DURATION)'`] : [];
+  if (holds.length) {
+    try {
+      return await lay(info, sound, out, 0, ["-bsf:v", ...holds]);
+    } catch (err) {
+      if (err.unstarted || err.stopped) throw err;
+      fs.rmSync(out, { force: true });
+    }
+  }
   await lay(info, sound, out, 0);
   if (info.container !== "webm") return;
   const late = await startOf(out, info.container);
@@ -68,12 +84,12 @@ async function startOf(file, container) {
 }
 
 // Writes the file, the sound `later` seconds after its own time.
-async function lay(info, sound, out, later) {
+async function lay(info, sound, out, later, more = []) {
   await run(
     [
       ...["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input],
       ...["-itsoffset", later.toFixed(6), "-f", SOUND[info.container].format, "-i", path.basename(sound)],
-      ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
+      ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...more, ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
       ...(info.container === "mp4" ? ["-movflags", "+faststart"] : []),
       ...["-n", path.resolve(out)],
     ],

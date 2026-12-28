@@ -9,7 +9,7 @@ const path = require("node:path");
 const { where } = require("./audio");
 const { ArgumentError } = require("./errors");
 const { readJson } = require("./json");
-const { readList, moment, typeOut, roomFor, seeds, fits, quiet, unusable, isObject, SOUNDS, SURE, MOMENTS_MOST, LETTERS_MOST, NUMBER_MOST } = require("./list");
+const { readList, moment, latest, typeOut, roomFor, seeds, fits, quiet, unusable, isObject, SOUNDS, SURE, MOMENTS_MOST, LETTERS_MOST, NUMBER_MOST } = require("./list");
 const { cut } = require("./params");
 const { frameNumber, micro } = require("./probe");
 const { readSteps } = require("./steps");
@@ -309,7 +309,7 @@ const lookAt = (m) => `${Math.floor(m.time * 100 + 1e-6) / 100}-${Math.ceil(m.en
 // there is room for that, to the hundredth of a second where that fits.
 const TAIL = 0.4;
 function stretch(m, info) {
-  const last = Math.min(m.end, info.times[info.frames - 1]);
+  const last = Math.min(m.end, latest(info));
   for (const [from, to] of [[Math.ceil(m.time * 100 - 1e-6) / 100, Math.floor((last - TAIL) * 100 + 1e-6) / 100], [Math.ceil(m.time * 100 - 1e-6) / 100, Math.floor(last * 100 + 1e-6) / 100], [m.time, last]]) {
     if (to > from && fits(m.count, to - from) && roomFor(m.count, m, info)) return `${from}-${to}`;
   }
