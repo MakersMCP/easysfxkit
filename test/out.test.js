@@ -95,6 +95,26 @@ test("a file the run was given is never one it replaces", async () => {
   run.abort();
 });
 
+// So Node 22.12 to 22.16, 24.0 and 24.1 look at a file on Windows 11: by its own
+// name it has no disk, by a link to it it has one.
+test("a file given by a link to one the run replaces is known as that one where a look by its own name gives no disk, and another file is not", async () => {
+  await wrote(at("given-by-link"), FULL, "one");
+  const own = at("given-by-link/moments.json");
+  const [link, other] = ["given-by-link.json", "given-other.json"].map(at);
+  fs.symlinkSync(own, link);
+  fs.writeFileSync(other, "{}");
+  const { statSync } = fs;
+  fs.statSync = (at, ...rest) => {
+    const s = statSync(at, ...rest);
+    return s && typeof s.dev === "bigint" && !fs.lstatSync(at).isSymbolicLink() ? Object.assign(s, { dev: 0n }) : s;
+  };
+  try {
+    assert.deepEqual([[link, own], [own, link], [own, own], [link, other], [other, own]].map(([a, b]) => out.sameFile(a, b)), [true, true, true, false, false]);
+  } finally {
+    fs.statSync = statSync;
+  }
+});
+
 test("a folder that is a link is not written through", posix, async () => {
   fs.mkdirSync(at("real"));
   fs.symlinkSync(at("real"), at("link"));
