@@ -144,6 +144,27 @@ test("a file that is not there, a folder, an address, one that may not be read a
   });
 });
 
+// Windows says of such a name only that nothing is there, and mkdir refused it
+// (EINVAL) once the run's work was done.
+test("on Windows an out folder with a name that holds one of < > : \" | ? * or a control character, which Windows takes in none, is refused before any work, itself or a folder on the way not made yet, and one that ends in a dot or a blank, NUL and a file to read are not", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  inside("windows", () => {
+    fs.copyFileSync(film("plain.mp4"), "demo.mp4");
+    const to = (out) => why({ video: "demo.mp4", add: ADD, out });
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      for (const [sign, words] of [...[...'<>:"|?*'].map((sign) => [sign, `a ${sign}`]), ["\n", "a control character"], ["\x1f", "a control character"]]) {
+        for (const out of [`take ${sign} one`, path.join("made", `take ${sign}`, "sounds")]) assert.equal(to(out), `Cannot write to ${out}: it holds a name with ${words} in it, which Windows takes in no name: give another --out`);
+      }
+      for (const out of ["sounds", path.join("ends. ", "NUL"), "aux.txt", "a&b (1)%;'", "\u7f16\u66f2"]) assert.equal(to(out), "taken", out);
+      assert.equal(why({ video: "take: one.mp4", add: ADD }), "Cannot read take: one.mp4: no such file");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    if (process.platform !== "win32") assert.equal(to("take: one?"), "taken");
+  });
+});
+
 test("a JSON file of moments is read whole within its bounds, and a refusal quotes nothing it holds", { skip: process.platform === "win32" }, () => {
   inside("json", () => {
     const at = (name, text) => (fs.writeFileSync(name, text), name);
