@@ -175,7 +175,7 @@ function readArgv(argv) {
       if (value === undefined || value === "" || (name === arg && /^--[a-z]/.test(value))) throw new ArgumentError(`${name} needs a value`);
       if (name === "--add") r.raw.set("add", [...(r.raw.get("add") || []), value]);
       else r.raw.set(name.slice(2), value);
-    } else if (arg.startsWith("-") && arg.length > 1) throw new ArgumentError(`Unknown option: ${cut(name)}`);
+    } else if (arg.startsWith("-") && arg.length > 1) throw new ArgumentError(`Unknown option: ${cut(eq > 0 ? arg.slice(0, eq) : arg)}`);
     else r.videos.push(arg);
   }
   return r;

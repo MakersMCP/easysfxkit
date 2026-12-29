@@ -96,7 +96,7 @@ async function lay(info, track, moments, { level, keysLevel }, run) {
   fs.unlinkSync(takes);
 
   const file = VIDEOS[info.container];
-  await mux(info, sound, run.file(file), length / RATE);
+  await mux(info, sound, run.file(file));
   await encodeWav(samplesOf([effects], length), run.file("effects.wav"));
   const seen = await look(run.file(file), info, { old, effects, length, sounds: sounds.map(({ time, kind }) => ({ time, kind })) });
   if (Math.abs(seen.peak - after.truePeak) > 0.15) throw new Error(`The ${file} this run wrote peaks at ${seen.peak} dBTP, and its sound at ${after.truePeak} before it was put beside the picture, so it was not put in place`);

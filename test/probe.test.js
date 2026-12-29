@@ -146,6 +146,21 @@ test("a video whose end an editor cut off without coding it again goes through, 
     const heard = spawnSync(FFMPEG, ["-v", "error", "-i", made, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], { maxBuffer: 1 << 24 }).stdout;
     assert.ok(heard.length >= 2 * 2 * 48000, `${name}: ${heard.length}`);
   }
+  // Where the picture alone was cut its sound goes on, and the pictures it hides stay
+  // out all the same.
+  const on = cutByEdits(whole, "sound-goes-on.mp4", 2);
+  const bytes = fs.readFileSync(on);
+  bytes.writeUInt32BE(4 * bytes.readUInt32BE(bytes.indexOf("mvhd") + 16), bytes.lastIndexOf("elst") + 12);
+  fs.writeFileSync(on, bytes);
+  const info = await probe(on);
+  const run = withParams({ video: on, add: ["1.5 pop"], out: "sound-goes-on" });
+  assert.equal(run.status, 0, run.stderr);
+  const made = path.join(dir, "sound-goes-on", "video.mp4");
+  const seen = await probe(made);
+  assert.ok(info.frames === 50 && seen.frames >= 50 && seen.frames <= 53, `${info.frames} and ${seen.frames}`);
+  assert.ok([...info.times].every((time, i) => Math.abs(time - seen.times[i]) < 0.001));
+  const heard = spawnSync(FFMPEG, ["-v", "error", "-i", made, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], { maxBuffer: 1 << 24 }).stdout;
+  assert.ok(heard.length >= 3.9 * 2 * 48000, `${heard.length}`);
 });
 
 // Takes the sound out of a Matroska file and leaves its track named, as a recorder does
@@ -236,10 +251,12 @@ test("a silent recording runs to the length a web app wrote into it, and its las
     const { stands, seconds } = await probe(file);
     assert.ok(stands === null && seconds < 3.95, `${path.basename(file)}: ${seconds}, ${stands}`);
   }
-  // One that names a track of sound and holds none of it is as silent.
+  // One that names a track of sound and holds none of it is as silent. ffmpeg
+  // 4.4 begins the pictures beside a sound a little after the clock's 0.
   const unsaid = unheard(recorded("stands-unheard.webm", { codec: VP8, says: 6, sound: "sine=duration=2:sample_rate=48000" }));
   const none = await probe(unsaid);
-  assert.deepEqual([none.sounds, none.seconds, none.stands], [1, 6, 3.833]);
+  assert.deepEqual([none.sounds, none.stands], [1, 3.833]);
+  assert.ok(none.seconds > 5.97 && none.seconds <= 6, String(none.seconds));
   const over = withParams({ video: unsaid, add: ["5 pop"], out: "stands-unheard" });
   assert.equal(over.status, 0, over.stderr);
   // One that breaks off is refused, as before.

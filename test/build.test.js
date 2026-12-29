@@ -56,6 +56,9 @@ test("on the command line a flag takes the next word, --add once for each sound,
     [["demo.mp4", "two.mp4"], /^Give one video, for example: easysfxkit demo\.mp4 --add "12\.3 click"$/],
     [["--video", "demo.mp4"], /^Unknown option: --video$/],
     [["-x"], /^Unknown option: -x$/],
+    // By its name alone, as what follows can hold a password.
+    [["--wat=//ada:word@files.example/x"], /^Unknown option: --wat$/],
+    [["-wat=//ada:word@files.example/x"], /^Unknown option: -wat$/],
   ]) assert.match(words(() => parse(argv)).refused, expected);
   assert.deepEqual(parse(["--help", "whatever"]), { help: true, version: false, json: false });
 });

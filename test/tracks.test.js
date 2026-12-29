@@ -208,6 +208,11 @@ test("sound long before the first picture is left out, and a note says how much,
   assert.ok(unmarked(plain) > 100);
   const { track: read } = await laid(plain, [[1, "click"]]);
   assert.match(read.notes.join("; "), /1\.0\d s of the video's sound come before its first picture/);
+  // Such a sound is one, so a longer length the file states is not the picture's.
+  const longer = fs.readFileSync(plain);
+  longer.writeDoubleBE(9000, longer.indexOf(Buffer.from([0x44, 0x89, 0x88])) + 3);
+  fs.writeFileSync(plain, longer);
+  assert.equal((await probe(plain)).stands, null);
 });
 
 const speech4 = voice(4);
