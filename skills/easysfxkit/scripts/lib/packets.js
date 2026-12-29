@@ -29,8 +29,10 @@ function headOf(crc) {
 // came so far, and an error of it ends ffmpeg. Gives `picture`, what the head says of
 // the stream, `unit`, a tick of its clock in seconds, `packets`, the time and length of
 // each that is shown, in ticks, and whether reading can start at it, `frames`, how many
-// those are, one with no time among them, `hidden`, how many are never shown, `hash`,
-// over the size and the checksum of every packet, and `said`, what ffmpeg printed.
+// those are, one with no time among them, `hidden`, how many are never shown, `past`,
+// when each of those whose own time comes after all that are shown is decoded, in
+// ticks, `hash`, over the size and the checksum of every packet, and `said`, what
+// ffmpeg printed.
 async function packetsOf(args, input = null, options = {}, each = () => {}) {
   const print = crypto.createHash("sha256");
   const packets = [];
@@ -39,6 +41,8 @@ async function packetsOf(args, input = null, options = {}, each = () => {}) {
   let unit = 0;
   let frames = 0;
   let hidden = 0;
+  let last = -Infinity;
+  const unseen = [];
   // framecrc lists each packet as: stream, dts, pts, duration, size, crc,
   // and its flags when they are more than a key frame's. A packet flagged
   // to be dropped (0x4) is never shown: an MP4 cut without encoding again
@@ -58,11 +62,15 @@ async function packetsOf(args, input = null, options = {}, each = () => {}) {
     print.update(`${fields[4]} ${fields[5]}\n`);
     const written = fields.map((f) => /^F=0x([0-9a-f]+)$/i.exec(f)).find(Boolean);
     const flags = written ? parseInt(written[1], 16) : 1;
-    if (flags & 4) return each({ at: null, duration: 0, count: frames + ++hidden });
-    frames++;
     const [, dts, pts, duration] = fields.map(Number);
+    if (flags & 4) {
+      if (pts > last && dts > -1e15) unseen.push({ at: pts, dts });
+      return each({ at: null, duration: 0, count: frames + ++hidden });
+    }
+    frames++;
     const at = pts > -1e15 ? pts : dts > -1e15 ? dts : NaN;
     if (Number.isFinite(at)) packets.push({ at, duration, key: (flags & 1) === 1 });
+    if (at > last) last = at;
     each({ at: at * unit, duration: duration * unit, count: frames + hidden });
   };
   const { said } = await run([...args, "-f", "framecrc", "pipe:1"], input, {
@@ -76,7 +84,8 @@ async function packetsOf(args, input = null, options = {}, each = () => {}) {
     },
   });
   if (rest) line(rest);
-  return { picture: headOf(head)[0], unit, packets, frames, hidden, hash: print.digest("hex"), said };
+  const past = unseen.filter(({ at }) => at > last).map(({ dts }) => dts);
+  return { picture: headOf(head)[0], unit, packets, frames, hidden, past, hash: print.digest("hex"), said };
 }
 
 module.exports = { headOf, packetsOf };

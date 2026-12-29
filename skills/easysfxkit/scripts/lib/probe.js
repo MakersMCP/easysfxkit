@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { RATE, RAW, run, gone, where, opening, reason, quoted } = require("./audio");
 const { damaged, boxes, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
+const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
 const { headOf, packetsOf } = require("./packets");
 const { ArgumentError } = require("./errors");
@@ -109,6 +110,18 @@ async function beside(input) {
   return { sounds: await each("a"), subtitles: await each("s"), more: (await each("V")).length > 1 };
 }
 
+// Whether any track of sound holds something. A file can mark none of a sound's
+// packets as one that playing can start at, and a copy passes over such ones but for
+// -copyinkf.
+async function heard(input) {
+  try {
+    return /^\d/m.test(await framecrc(["-v", "error", ...input, "-map", "0:a", "-c", "copy", "-copyinkf:a", "-frames:a", "1"]));
+  } catch (err) {
+    if (err.unstarted || err.stopped) throw err;
+    return true;
+  }
+}
+
 // What framecrc wrote of the streams `args` give it, as text.
 async function framecrc(args) {
   const { chunks } = await run([...args, "-f", "framecrc", "pipe:1"]);
@@ -155,13 +168,13 @@ const saysItHolds = async (input) => lengthIn(await listed(input));
 
 // The same of a Matroska or a WebM, or 0 where ffmpeg wrote it into a pipe, as
 // what makes a clip on a server may: it leaves the length of the film it read
-// in there, however short a part of it the clip is. Such a file names ffmpeg as
-// what wrote it and gives no length of its picture alone, which ffmpeg writes
-// into every file it can go back in.
-async function ownLength(input) {
+// in there, however short a part of it the clip is. Such a file says that ffmpeg
+// wrote it and gives no length of its picture alone, which ffmpeg writes into
+// every file it can go back in.
+async function ownLength(file, { input, skip }) {
   const text = await listed(input);
   const [read] = text.split(/^(?:Stream mapping:|Output #0,)/m);
-  return /^ +encoder *: Lavf/im.test(read) && !/^ +DURATION *: \d/m.test(read) ? 0 : lengthIn(text);
+  return !/^ +DURATION *: \d/m.test(read) && writerOf(file, skip).startsWith("Lavf") ? 0 : lengthIn(text);
 }
 
 // What ffmpeg's reader of Matroska and WebM says of one whose bytes go wrong
@@ -213,11 +226,15 @@ function unread(file, said, layout) {
 // a video whose picture goes into neither container as it is, or where the
 // ffmpeg at hand cannot write the sound a WebM takes. A name of plain letters
 // stands in it as it is; any other is left for the person to put in, as a
-// shell would act on what such a name can hold.
+// shell would act on what such a name can hold. On Windows a path is written
+// with /, which every shell there takes, and may start with a drive and hold
+// the ~ of a short name.
 const EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
 function goodCopy(file, size = EVEN) {
-  const plain = /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/.test(file);
-  const name = plain ? file : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
+  const windows = process.platform === "win32";
+  const named = windows ? file.replaceAll("\\", "/") : file;
+  const plain = (windows ? /^(?:[A-Za-z]:)?[A-Za-z0-9_./][A-Za-z0-9_./~-]*$/ : /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/).test(named);
+  const name = plain ? named : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
   return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name} -vf "${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 256k good-copy.mp4`;
 }
 
@@ -341,7 +358,7 @@ async function probe(file, { sound = true } = {}) {
   const at = where(file);
   // How every call here opens it: by the format its own first bytes tell,
   // which refuses a file of no kind easysfxkit reads.
-  const { format, input } = opening(file);
+  const { format, skip, input } = opening(file);
   // An MP4 or a MOV whose index stops part way, as one whose recording or
   // download was cut off inside it: where it stops in the list of where the
   // picture's chunks are, or before the sound's part of it, ffmpeg says
@@ -424,10 +441,10 @@ async function probe(file, { sound = true } = {}) {
   // file as its length, counted from the clock's 0. The video runs to there, where a
   // moment on that last screen was refused as past its end. Not by a length that is
   // an hour more, as a wrong one can state days, nor by that of a file whose bytes go
-  // wrong.
-  const silent = format === "matroska" && !sounds.length && !subtitles.length && !more && !AMISS.test(ownLines(said, at));
-  const whole = silent ? (await ownLength(input)) - Math.max(0, start) : 0;
-  const stands = whole > seconds + 0.5 && whole <= seconds + 3600;
+  // wrong. A recorder can name a track of sound that none ever came to.
+  const alone = format === "matroska" && !subtitles.length && !more && !AMISS.test(ownLines(said, at));
+  const whole = alone ? (await ownLength(at, { input, skip })) - Math.max(0, start) : 0;
+  const stands = whole > seconds + 0.5 && whole <= seconds + 3600 && !(sounds.length && (await heard(input)));
   // After sizeOf(), so that one ffmpeg alone holds pictures. By the lines the file
   // stores, whichever way it is turned to be shown.
   const matrix = await matrixOf(input, Number((picture.dimensions || "").split("x")[1]));
@@ -456,6 +473,9 @@ async function probe(file, { sound = true } = {}) {
     skipped: steady ? places - (times.length - 1) : 0,
     frames: times.length,
     times: Float64Array.from(times, since),
+    // When each picture is decoded, from the first one shown, that the file holds past
+    // the end an editor cut the video to, and hides.
+    past: read.past.map(since),
     // The times of the pictures that reading can start at.
     keys: packets.filter((p) => p.key).map((p) => since(p.at)).sort((a, b) => a - b),
     streamed: STREAMED.has(format),

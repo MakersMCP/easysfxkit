@@ -34,16 +34,25 @@ async function encode(samples, file) {
 // HEVC in an MP4 is tagged hvc1, the tag QuickTime, Safari and iOS play.
 const tagOf = (info) => (info.container === "mp4" && info.codec === "hevc" ? ["-tag:v", "hvc1"] : []);
 
+// An editor can cut a video to its end without coding it again: the file still holds the
+// pictures after that end, and hides them. ffmpeg copies all of them, and before its
+// version 9 they were shown again. So a copy ends where the video, or its sound, does,
+// at `end` seconds. The few that its last pictures are decoded from come along.
+const cutTo = (info, end) => (info.past.some((at) => at >= end) ? ["-t", end.toFixed(6)] : []);
+// How many of them can come along into such a copy, and be shown past the end, which
+// ffmpeg holds a time against in whole microseconds.
+const along = (info, end) => info.past.filter((at) => at < end + 0.00001).length;
+
 // The video's picture alone, as ffmpeg copies it into the container the result
 // goes into, as an iterable of Buffers.
-const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input, "-map", "0:V:0", "-c", "copy", ...tagOf(info), ...HOLDS[info.container], "pipe:1"]);
+const copyOf = (info, end) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input, "-map", "0:V:0", "-c", "copy", ...cutTo(info, end), ...tagOf(info), ...HOLDS[info.container], "pipe:1"]);
 
 // The video's picture, copied, over `sound`, a file encode() wrote, copied too,
-// as `out`. The picture is moved so that its first frame is at 0 with the sound.
-// The comment says that the kit made it and names no file; no other tag of the
-// video's, its chapters or its timecode go along, as they are the user's and
-// the file goes out to people. An MP4 has its index first, so it plays as it
-// downloads.
+// as `out`, `end` seconds long (cutTo()). The picture is moved so that its first
+// frame is at 0 with the sound. The comment says that the kit made it and names no
+// file; no other tag of the video's, its chapters or its timecode go along, as they
+// are the user's and the file goes out to people. An MP4 has its index first, so it
+// plays as it downloads.
 //
 // Opus starts 6.5 ms before its first sample. An ffmpeg before 5, as the 4.4.2
 // of Ubuntu 22.04, takes that off the time of a sound it copies into a WebM and
@@ -57,22 +66,22 @@ const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info
 // packet named beside it, as setts by itself puts a packet's decoding time in the place
 // of the time it is shown at. ffmpeg 4.4's setts sets no length: the picture then ends
 // before the sound, and Chrome holds its last one until the sound is over.
-async function mux(info, sound, out) {
+async function mux(info, sound, out, end) {
   const holds = info.stands !== null && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(eq(N,${info.frames - 1}),${info.seconds}/TB-PTS,DURATION)'`] : [];
   if (holds.length) {
     try {
-      return await lay(info, sound, out, 0, ["-bsf:v", ...holds]);
+      return await lay(info, sound, out, end, 0, ["-bsf:v", ...holds]);
     } catch (err) {
       if (err.unstarted || err.stopped) throw err;
       fs.rmSync(out, { force: true });
     }
   }
-  await lay(info, sound, out, 0);
+  await lay(info, sound, out, end, 0);
   if (info.container !== "webm") return;
   const late = await startOf(out, info.container);
   if (late < LATE) return;
   fs.rmSync(out);
-  await lay(info, sound, out, late);
+  await lay(info, sound, out, end, late);
 }
 // Two ticks of a WebM's clock, in seconds.
 const LATE = 0.002;
@@ -84,12 +93,12 @@ async function startOf(file, container) {
 }
 
 // Writes the file, the sound `later` seconds after its own time.
-async function lay(info, sound, out, later, more = []) {
+async function lay(info, sound, out, end, later, more = []) {
   await run(
     [
       ...["-v", "error", "-copyts", "-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input],
       ...["-itsoffset", later.toFixed(6), "-f", SOUND[info.container].format, "-i", path.basename(sound)],
-      ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...more, ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
+      ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...more, ...cutTo(info, end), ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
       ...(info.container === "mp4" ? ["-movflags", "+faststart"] : []),
       ...["-n", path.resolve(out)],
     ],
@@ -98,4 +107,4 @@ async function lay(info, sound, out, later, more = []) {
   );
 }
 
-module.exports = { SOUND, copyOf, encode, mux };
+module.exports = { SOUND, along, copyOf, encode, mux };

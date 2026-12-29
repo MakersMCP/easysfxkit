@@ -115,6 +115,71 @@ function recorded(name, { codec, says, sound = null, from = 0, at = "N*1000/12" 
   return file;
 }
 
+// An MP4 an editor cut to `seconds` without coding it again, as a phone does with a
+// recording of its screen: the file goes on, and its edit lists alone end it there.
+function cutByEdits(file, name, seconds) {
+  const bytes = fs.readFileSync(file);
+  const second = bytes.readUInt32BE(bytes.indexOf("mvhd") + 16);
+  for (let at = bytes.indexOf("elst"); at >= 0; at = bytes.indexOf("elst", at + 4)) bytes.writeUInt32BE(seconds * second, at + 12);
+  const cut = path.join(dir, name);
+  fs.writeFileSync(cut, bytes);
+  return cut;
+}
+
+test("a video whose end an editor cut off without coding it again goes through, and what the file holds past that end stays out of video.mp4, but for the few pictures its last ones are decoded from", noH264, async () => {
+  const whole = film("uncut.mp4", { seconds: 4, codec: ["-c:v", "libx264", "-g", "100", "-bf", "2", "-pix_fmt", "yuv420p"], sound: "sine=frequency=440:sample_rate=48000:duration=4" });
+  // A phone's editor leaves no more of it in the file than those few.
+  const few = path.join(dir, "few-past.mp4");
+  ffmpeg(["-i", whole, "-c", "copy", "-t", "2", few]);
+  for (const [file, name] of [[whole, "all-past"], [few, "few-past-2"]]) {
+    const cut = cutByEdits(file, `${name}.mp4`, 2);
+    const info = await probe(cut);
+    assert.deepEqual([info.frames, info.seconds, info.past.length > 40], [50, 2, file === whole], name);
+    assert.ok(info.past.length > 0, name);
+    const run = withParams({ video: cut, add: ["1.5 pop"], out: name });
+    assert.equal(run.status, 0, run.stderr);
+    const made = path.join(dir, name, "video.mp4");
+    const seen = await probe(made);
+    assert.ok(seen.frames >= 50 && seen.frames <= 53, `${name}: ${seen.frames}`);
+    assert.ok([...info.times].every((time, i) => Math.abs(time - seen.times[i]) < 0.001), name);
+    // Its sound is whole.
+    const heard = spawnSync(FFMPEG, ["-v", "error", "-i", made, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], { maxBuffer: 1 << 24 }).stdout;
+    assert.ok(heard.length >= 2 * 2 * 48000, `${name}: ${heard.length}`);
+  }
+});
+
+// Takes the sound out of a Matroska file and leaves its track named, as a recorder does
+// that no sound ever came to: each block of its second track becomes room that holds
+// nothing. An id and a size say by their first bit how many bytes they take.
+function unheard(file) {
+  const bytes = fs.readFileSync(file);
+  const number = (at, whole) => {
+    const long = Math.clz32(bytes[at]) - 23;
+    let value = whole ? bytes[at] : bytes[at] & (0xff >> long);
+    for (let i = 1; i < long; i++) value = value * 256 + bytes[at + i];
+    return { value, next: at + long };
+  };
+  let blocks = 0;
+  const walk = (at, end) => {
+    while (at < end) {
+      const id = number(at, true);
+      const size = number(id.next, false);
+      const to = Math.min(end, size.next + size.value);
+      // The segment, its clusters, and in them each block, by itself or in a group.
+      if (id.value === 0x18538067 || id.value === 0x1f43b675) walk(size.next, to);
+      else if ((id.value === 0xa3 && bytes[size.next] === 0x82) || (id.value === 0xa0 && bytes[number(number(size.next, true).next, false).next] === 0x82)) {
+        bytes[at] = 0xec;
+        blocks++;
+      }
+      at = to;
+    }
+  };
+  walk(0, bytes.length);
+  assert.ok(blocks > 20, `${blocks} blocks`);
+  fs.writeFileSync(file, bytes);
+  return file;
+}
+
 test("a silent recording runs to the length a web app wrote into it, and its last picture stands to there, also under a sound at its end", noVp8, async () => {
   const webm = recorded("stands.webm", { codec: VP8, says: 6 });
   const info = await probe(webm);
@@ -171,6 +236,12 @@ test("a silent recording runs to the length a web app wrote into it, and its las
     const { stands, seconds } = await probe(file);
     assert.ok(stands === null && seconds < 3.95, `${path.basename(file)}: ${seconds}, ${stands}`);
   }
+  // One that names a track of sound and holds none of it is as silent.
+  const unsaid = unheard(recorded("stands-unheard.webm", { codec: VP8, says: 6, sound: "sine=duration=2:sample_rate=48000" }));
+  const none = await probe(unsaid);
+  assert.deepEqual([none.sounds, none.seconds, none.stands], [1, 6, 3.833]);
+  const over = withParams({ video: unsaid, add: ["5 pop"], out: "stands-unheard" });
+  assert.equal(over.status, 0, over.stderr);
   // One that breaks off is refused, as before.
   const cut = path.join(dir, "stands-cut.webm");
   fs.writeFileSync(cut, fs.readFileSync(webm).subarray(0, Math.round(fs.statSync(webm).size * 0.6)));
@@ -202,6 +273,34 @@ test("a silent file that states more than it holds ends with its pictures: a cli
     fs.writeFileSync(file, whole.map((b, i) => (i < whole.length * 0.6 ? b : byte(i))));
     const read = await probe(file);
     assert.ok(read.stands === null && read.seconds > 1 && read.seconds < 3.9, `${name}: ${read.seconds} s`);
+  }
+});
+
+// MKVToolNix copies the tags of what it packs, the one that names the ffmpeg which
+// wrote that among them, and says apart from them that it wrote the file itself.
+test("who wrote a silent file is read from what the file says of itself, and not from a tag it can have from the film it was made of: a recording packed anew runs to the length it states, and a clip ffmpeg wrote into a pipe ends with its pictures", noVp8, async () => {
+  const written = (from, name, change) => {
+    const bytes = fs.readFileSync(from);
+    change(bytes);
+    fs.writeFileSync(path.join(dir, name), bytes);
+    return path.join(dir, name);
+  };
+  const says = (file) => spawnSync(FFMPEG, ["-hide_banner", "-i", file], { encoding: "utf8" }).stderr;
+  const packed = written(recorded("packed-recording.webm", { codec: VP8, says: 6 }), "packed.webm", (bytes) => bytes.write("Lavf", bytes.lastIndexOf("Xavf")));
+  assert.match(says(packed), /^ +ENCODER *: Lavf/m);
+  assert.deepEqual([(await probe(packed)).seconds, (await probe(packed)).stands], [6, 3.833]);
+  const long = film("packed-film.webm", { seconds: 20, rate: 12, codec: VP8, more: ["-g", "12"] });
+  const clip = path.join(dir, "packed-clip.webm");
+  // It names the program that had ffmpeg write it beside ffmpeg.
+  fs.writeFileSync(clip, spawnSync(FFMPEG, ["-v", "error", "-ss", "5", "-t", "3", "-i", long, "-c", "copy", "-metadata", "encoding_tool=Clip maker", "-f", "webm", "pipe:1"], { maxBuffer: 1 << 24 }).stdout);
+  const named = written(clip, "packed-clip-named.webm", (bytes) => bytes.write("Xavf", bytes.lastIndexOf("Lavf")));
+  assert.match(says(named), /^ +ENCODER *: Xavf[^]*Duration: 00:00:20\.0/m);
+  // Behind an ID3v2 tag too, as some programs put before any file.
+  const tagged = path.join(dir, "packed-clip-tagged.webm");
+  fs.writeFileSync(tagged, Buffer.concat([Buffer.from("ID3\x04\0\0\0\0\0\x0a", "latin1"), Buffer.alloc(10), fs.readFileSync(named)]));
+  for (const file of [named, tagged]) {
+    const { seconds, stands } = await probe(file);
+    assert.ok(stands === null && Math.abs(seconds - 3) < 0.1, `${file}: ${seconds} s`);
   }
 });
 
@@ -261,6 +360,20 @@ test("the command of a copy holds a name only where a shell leaves it as it is",
   assert.match(goodCopy("/a/b-1/demo.mov"), /^ffmpeg -i \/a\/b-1\/demo\.mov /);
   for (const name of ["$(touch x).mov", "a b.mov", "-i.mov", "a;b.MOV", "a'b.mov"]) assert.match(goodCopy(name), /^with your video's name in place of in\.mov, ffmpeg -i in\.mov /, name);
   assert.match(goodCopy("a b"), /in place of in\.mov, /);
+});
+
+// Any path from the top holds a \ and a drive there, and a short name a ~.
+test("on Windows the command of a copy holds a plain path as it is, written with /, which every shell there takes, and no other, and elsewhere none with a \\, a : or a ~", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    for (const name of ["a\\demo.mov", "C:demo.mov", "DEMO~1.mov"]) assert.match(goodCopy(name), /^with your video's name in place of in\.mov, /, name);
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    for (const [name, as] of [["C:\\Users\\RUNNER~1\\demo.mov", "C:/Users/RUNNER~1/demo.mov"], ["..\\a\\demo-1.mp4", "../a/demo-1.mp4"], ["\\\\nas\\films\\demo.mp4", "//nas/films/demo.mp4"], ["demo.mp4", "demo.mp4"]]) assert.ok(goodCopy(name).startsWith(`ffmpeg -i ${as} -vf `), goodCopy(name));
+    for (const name of ["C:\\my films\\demo.mov", "C:\\%TEMP%\\demo.mov", "C:\\a&b\\demo.mov", "~\\demo.mov", "-i.mov", "CD:\\demo.mov"]) assert.match(goodCopy(name), /^with your video's name in place of in\.mov, ffmpeg -i in\.mov /, name);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
 });
 
 test("what is no video is refused by its name: a sound, a still picture, a list of files, one cut short, an empty one", async () => {

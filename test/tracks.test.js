@@ -163,12 +163,51 @@ test("of two sound tracks and a subtitle the first sound goes on, and the notes 
   for (const note of notesOf(got)) assert.ok(!/[.\n]$/.test(note), note);
 });
 
-test("sound long before the first picture is left out, and a note says how much", async () => {
-  const file = path.join(dir, "early.mov");
-  ffmpeg(["-itsoffset", "1", "-i", film("three.mp4", { seconds: 3 }), "-i", wav("early.wav", [left]), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "pcm_f32le", file]);
-  const { video, effects, track } = await laid(file, [[1, "click"]]);
+// Takes the mark of a key packet from all of a Matroska file's second track, its
+// sound, and gives how many there were. Where the first bit of an id or a size is
+// set says how many bytes it takes.
+function unmarked(file) {
+  const bytes = fs.readFileSync(file);
+  let marks = 0;
+  const number = (at, whole) => {
+    const wide = Math.clz32(bytes[at]) - 23;
+    let value = whole ? bytes[at] : bytes[at] & (0xff >> wide);
+    for (let i = 1; i < wide; i++) value = value * 256 + bytes[at + i];
+    return { value, next: at + wide };
+  };
+  const walk = (at, end) => {
+    while (at < end) {
+      const id = number(at, true);
+      const size = number(id.next, false);
+      const to = Math.min(end, size.next + size.value);
+      // The segment, its clusters, and in them each packet.
+      if (id.value === 0x18538067 || id.value === 0x1f43b675) walk(size.next, to);
+      else if (id.value === 0xa3 && bytes[size.next] === 0x82) {
+        bytes[size.next + 3] &= 0x7f;
+        marks++;
+      }
+      at = to;
+    }
+  };
+  walk(0, bytes.length);
+  fs.writeFileSync(file, bytes);
+  return marks;
+}
+
+test("sound long before the first picture is left out, and a note says how much, also where the file marks no packet of it as a key one", async () => {
+  const early = (name, codec) => {
+    const file = path.join(dir, name);
+    ffmpeg(["-itsoffset", "1", "-i", film("three.mp4", { seconds: 3 }), "-i", wav("early.wav", [left]), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", codec, file]);
+    return file;
+  };
+  const { video, effects, track } = await laid(early("early.mov", "pcm_f32le"), [[1, "click"]]);
   assert.match(track.notes.join("; "), /1\.00 s of the video's sound come before its first picture/);
   kept(video, effects, left.subarray(RATE));
+  // As a program that marks the pictures alone writes it.
+  const plain = early("early-unmarked.mkv", "aac");
+  assert.ok(unmarked(plain) > 100);
+  const { track: read } = await laid(plain, [[1, "click"]]);
+  assert.match(read.notes.join("; "), /1\.0\d s of the video's sound come before its first picture/);
 });
 
 const speech4 = voice(4);

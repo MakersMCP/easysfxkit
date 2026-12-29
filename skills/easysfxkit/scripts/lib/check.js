@@ -12,7 +12,7 @@ const { breathe } = require("./breathe");
 const { packetsOf } = require("./packets");
 const { readAt } = require("./mix");
 const { damaged, ownLines, unnamed } = require("./unread");
-const { SOUND, copyOf } = require("./video");
+const { SOUND, along, copyOf } = require("./video");
 
 // The file is the run's own: it is opened by its name from its own folder, and
 // not as a file of the user's.
@@ -42,9 +42,10 @@ async function picture(file, format) {
 // Whether the packets with this hash are the video's own. As they are, or, where
 // the video is of a kind that writes H.264 or HEVC another way, as MPEG-TS does
 // with a start code before each part and an MP4 with its length, as ffmpeg writes
-// them into an MP4: held against a copy it makes of the video's picture alone.
-async function same(info, hash) {
-  return hash === info.picture || (info.container === "mp4" && hash === (await packetsOf(["-v", "error", "-f", "mov", "-i", "pipe:0", "-map", "0:V:0", "-c", "copy"], copyOf(info))).hash);
+// them into an MP4, or is cut to its `end`: held against a copy it makes of the video's
+// picture alone.
+async function same(info, hash, end) {
+  return hash === info.picture || (info.container === "mp4" && hash === (await packetsOf(["-v", "error", "-f", "mov", "-i", "pipe:0", "-map", "0:V:0", "-c", "copy"], copyOf(info, end))).hash);
 }
 
 // A sound is looked for this far to each side of its place, and may be off by
@@ -105,9 +106,11 @@ function shiftOf(got, want) {
 async function look(file, info, { old, effects, length, sounds }) {
   const { format } = SOUND[info.container];
   const seen = await picture(file, format);
-  if (seen.times.length !== info.times.length || !(await same(info, seen.hash))) throw refused(file, "does not hold the video's picture packet for packet");
+  // After the last picture the video shows a copy can show some that it hides.
+  const more = seen.times.length - info.times.length;
+  if (more < 0 || more > along(info, length / RATE) || !(await same(info, seen.hash, length / RATE))) throw refused(file, "does not hold the video's picture packet for packet");
   // A WebM tells its times in whole milliseconds, and so may the video.
-  if (seen.times.some((t, i) => Math.abs(t - info.times[i]) > 0.00151)) throw refused(file, "shows the video's pictures at other times");
+  if (info.times.some((t, i) => Math.abs(t - seen.times[i]) > 0.00151)) throw refused(file, "shows the video's pictures at other times");
 
   const windows = sounds.map(({ time, kind }) => {
     const [from, to] = (LASTS.has(kind) ? LONG : SHORT).map((s) => Math.round((time + s) * RATE));

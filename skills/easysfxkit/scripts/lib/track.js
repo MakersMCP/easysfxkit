@@ -17,10 +17,12 @@ const TAIL = 60;
 const EARLY = 0.1;
 
 // When the video's sound begins, in seconds on the file's own clock, or null
-// where its first packet has no time.
+// where its first packet has no time. A file can mark no packet of its sound as a
+// key one, and ffmpeg copies none before the first of those unless it is told to
+// (-copyinkf).
 async function soundStart(file) {
   try {
-    const { chunks } = await ffmpeg(["-v", "error", "-copyts", ...opening(file).input, "-map", "0:a:0", "-vn", "-c", "copy", "-frames:a", "1", "-f", "framecrc", "pipe:1"]);
+    const { chunks } = await ffmpeg(["-v", "error", "-copyts", ...opening(file).input, "-map", "0:a:0", "-vn", "-c", "copy", "-copyinkf:a", "-frames:a", "1", "-f", "framecrc", "pipe:1"]);
     const crc = Buffer.concat(chunks).toString("utf8");
     const unit = /^#tb 0: (\d+)\/(\d+)/m.exec(crc);
     const packet = /^0, *-?\d+, *(-?\d+),/m.exec(crc);
