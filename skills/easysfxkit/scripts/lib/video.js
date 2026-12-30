@@ -66,8 +66,13 @@ const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info
 // packet named beside it, as setts by itself puts a packet's decoding time in the place
 // of the time it is shown at. ffmpeg 4.4's setts sets no length: the picture then ends
 // before the sound, and Chrome holds its last one until the sound is over.
+//
+// A packet whose own length goes `over` the video's end (see probe()) is given the time
+// to that end the same way, as the file would say that its picture stands there for
+// seconds after the sound.
 async function mux(info, sound, out) {
-  const holds = info.stands !== null && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(eq(N,${info.frames - 1}),${info.seconds}/TB-PTS,DURATION)'`] : [];
+  const which = info.stands !== null ? `eq(N,${info.frames - 1})` : info.over ? `lt(PTS*TB,${info.seconds})*gt((PTS+DURATION)*TB,${info.seconds})` : "";
+  const holds = which && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(${which},${info.seconds}/TB-PTS,DURATION)'`] : [];
   if (holds.length) {
     try {
       return await lay(info, sound, out, 0, ["-bsf:v", ...holds]);

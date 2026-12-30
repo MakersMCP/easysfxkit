@@ -126,6 +126,32 @@ function cutByEdits(file, name, seconds) {
   return cut;
 }
 
+test("a recording whose last picture is stored ahead of one shown before it ends with it, and so does the picture of video.mp4", noH264, async () => {
+  // As ffmpeg writes one it left the repeated pictures out of: the last comes at 11.96 s,
+  // and beside it stand the 2.8 s until the next one stored is decoded. ffmpeg 4.4 takes
+  // 0.4 s for any of them.
+  const late = path.join(dir, "last-ahead.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", ...VFR, "-c:v", "libx264", "-bf", "1", "-x264-params", "b-adapt=0", "-pix_fmt", "yuv420p", late]);
+  const { seconds, frames } = await probe(late);
+  assert.ok(frames === 5 && seconds > 11.999 && seconds < 12.38, `${frames} pictures, ${seconds} s`);
+  const run = withParams({ video: late, add: ["1.5 pop"], out: "last-ahead" });
+  assert.equal(run.status, 0, run.stderr);
+  const made = fs.readFileSync(path.join(dir, "last-ahead", "video.mp4"));
+  const says = made.readUInt32BE(made.indexOf("elst") + 12) / made.readUInt32BE(made.indexOf("mvhd") + 16);
+  assert.ok(Math.abs(says - seconds) < 0.03, `${says} of ${seconds}`);
+  // One whose file says that its last picture stands for two seconds is that long.
+  const on = path.join(dir, "last-on.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", ...VFR, "-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p", on]);
+  const bytes = fs.readFileSync(on);
+  const [film, track, steps] = ["mvhd", "mdhd", "stts"].map((name) => bytes.indexOf(name));
+  const [second, tick] = [film, track].map((place) => bytes.readUInt32BE(place + 16));
+  bytes.writeUInt32BE(2 * tick, steps + 8 + 8 * bytes.readUInt32BE(steps + 8));
+  bytes.writeUInt32BE(Math.round(13.96 * tick), track + 20);
+  for (const place of [film + 20, bytes.indexOf("tkhd") + 24, bytes.indexOf("elst") + 12]) bytes.writeUInt32BE(Math.round(13.96 * second), place);
+  fs.writeFileSync(on, bytes);
+  assert.equal((await probe(on)).seconds.toFixed(2), "13.96");
+});
+
 test("a video whose end an editor cut off without coding it again goes through, and what the file holds past that end stays out of video.mp4, but for the few pictures its last ones are decoded from", noH264, async () => {
   const whole = film("uncut.mp4", { seconds: 4, codec: ["-c:v", "libx264", "-g", "100", "-bf", "2", "-pix_fmt", "yuv420p"], sound: "sine=frequency=440:sample_rate=48000:duration=4" });
   // A phone's editor leaves no more of it in the file than those few.

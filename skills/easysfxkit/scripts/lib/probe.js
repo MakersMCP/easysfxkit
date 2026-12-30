@@ -390,11 +390,20 @@ async function probe(file, { sound = true } = {}) {
   const durations = packets.map((p) => p.duration).filter((d) => d > 0);
   const middle = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
   const step = gaps.length ? middle(gaps) : durations.length ? middle(durations) : 0;
+  // An MP4 or a MOV says of a packet how long it is until the next one is
+  // decoded. That is how long its picture is shown only where they are stored
+  // in the order they are shown in: of a recording that ffmpeg left the
+  // repeated frames out of, the last picture can be followed by one shown
+  // before it, and seconds stand beside it that are no time of its own. The
+  // file's last packet alone has its own length there, and no picture stands
+  // longer after the last one comes.
+  const own = format === "mov" && packets.length ? packets[packets.length - 1].duration : 0;
   let first = Infinity;
   let last = -Infinity;
   for (const p of packets) {
     first = Math.min(first, p.at);
-    last = Math.max(last, p.at + (p.duration > 0 ? p.duration : step));
+    const stands = own > 0 ? Math.min(p.duration, own) : p.duration;
+    last = Math.max(last, p.at + (stands > 0 ? stands : step));
   }
   // Where the picture starts on the video's timeline, and how long it is
   // from its first frame.
@@ -466,6 +475,8 @@ async function probe(file, { sound = true } = {}) {
     // When its last picture comes, where the file's length alone says how long that
     // one stands, else null.
     stands: stands ? since(times[times.length - 1]) : null,
+    // Whether a packet says that its picture stands well past that end (see `own`).
+    over: packets.some((p) => (p.at + p.duration - last) * unit > 0.05),
     start,
     fps: steady ? nominal(places / span) : frames / seconds,
     steady,
