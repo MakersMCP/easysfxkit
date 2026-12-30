@@ -123,6 +123,16 @@ test("a sound of 44.1 kHz keeps its pitch and its place", async () => {
   kept(video, effects, at(48000));
 });
 
+test("a sound of 44.1 or 32 kHz stays on its picture also where that starts late", async () => {
+  const at = (rate) => Float32Array.from({ length: 4 * rate }, (_, i) => 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate) * (Math.floor((4 * i) / rate) % 2));
+  for (const rate of [44100, 32000]) {
+    const file = path.join(dir, `late-${rate}.mov`);
+    ffmpeg(["-itsoffset", "1", "-i", film("three.mp4", { seconds: 3 }), "-i", wav(`late-${rate}.wav`, [at(rate), at(rate)], rate), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "pcm_f32le", file]);
+    const { video, effects } = await laid(file, [[1, "click"]]);
+    kept(video, effects, at(48000).subarray(RATE));
+  }
+});
+
 test("a sound that starts after the picture stays that late", async () => {
   const file = path.join(dir, "lateaudio.mov");
   ffmpeg(["-i", bare(), "-itsoffset", "0.75", "-i", wav("lateaudio.wav", [left.subarray(0, 3 * RATE)]), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "pcm_f32le", file]);

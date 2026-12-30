@@ -827,6 +827,8 @@ async function floats(chunks) {
 // comes later before aresample fills a gap, as a timestamp that jumps hours
 // on, as in a damaged file, had it fill those hours with silence, gigabytes
 // of it held by ffmpeg and by the kit.
+// `from` is made the sound's 0 before that, as aresample counts its first_pts at
+// the rate of what it is given, 44.1 kHz of many, and not at the one it gives.
 // With `each` the samples go to it as they come, as Buffers of whole pairs of
 // floats, and the number of pairs is what comes back; without it the floats
 // themselves do, all of them held.
@@ -836,7 +838,7 @@ async function floats(chunks) {
 // unread.js), and any file ffmpeg says so of as it reads.
 const PAIR = 8;
 async function decode(file, { from = 0, most, stream = 0, mono = false, each = null }) {
-  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `aresample=${RATE}:async=1:first_pts=${Math.round(from * RATE)}`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : [])];
+  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : [])];
   const at = where(file);
   const { input } = opening(file);
   const layout = boxes(at);

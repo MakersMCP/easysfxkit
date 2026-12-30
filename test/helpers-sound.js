@@ -140,7 +140,7 @@ async function laid(file, items, options = {}) {
 // The sound of a file, read by ffmpeg alone, as { L, R } from its start on, or from
 // the second `start` of its own clock.
 function heard(file, args = [], start = 0) {
-  const run = spawnSync(FFMPEG, ["-v", "error", "-copyts", "-i", file, "-map", "0:a:0", "-af", `aresample=${RATE}:async=1:first_pts=${Math.round(start * RATE)}`, ...args, "-ac", "2", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 30 });
+  const run = spawnSync(FFMPEG, ["-v", "error", "-copyts", "-i", file, "-map", "0:a:0", "-af", `asetpts=PTS-round(${start.toFixed(6)}/TB),aresample=${RATE}:async=1:first_pts=0`, ...args, "-ac", "2", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 30 });
   assert.equal(run.status, 0, String(run.stderr));
   const x = new Float32Array(new Uint8Array(run.stdout).buffer);
   return { L: x.filter((_, i) => i % 2 === 0), R: x.filter((_, i) => i % 2 === 1) };

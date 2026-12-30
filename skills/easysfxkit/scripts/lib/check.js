@@ -174,7 +174,7 @@ async function places(file, format, start, windows, { old, effects, length }) {
     while (first < waiting.length && (waiting[first].judged || !waiting[first].pairs)) first++;
   };
   try {
-    await read(file, format, ["-map", "0:a:0", "-vn", "-af", `aresample=${RATE}:async=1:first_pts=${Math.round(start * RATE)}`, "-ac", "2", "-f", "f32le", "pipe:1"], { each });
+    await read(file, format, ["-map", "0:a:0", "-vn", "-af", `asetpts=PTS-round(${start.toFixed(6)}/TB),aresample=${RATE}:async=1:first_pts=0`, "-ac", "2", "-f", "f32le", "pipe:1"], { each });
     // A coder may put some silence after the sound, and never ends before it.
     if (pairs < length - OFF) throw refused(file, `holds ${(pairs / RATE).toFixed(3)} s of sound, and was given ${(length / RATE).toFixed(3)}`);
     await done(Infinity);
