@@ -79,6 +79,7 @@ easysfxkit-demo/
 - VP8, and VP9 or AV1 from a WebM or a Matroska file, come back as `video.webm` with Opus. Every other picture comes back as `video.mp4` with AAC.
 - A silent recording of a screen in WebM or Matroska, as a browser makes it, can say how long its last picture stands by the file's length alone: the video then runs to there, and a sound can lie on that last screen.
 - The sound is encoded once more, at 256 kb/s, as the effects are in it now. Its loudness is not touched. A mono sound becomes two equal sides.
+- A video with more than one sound track gives the new one all of them that a player plays together, as one, each as loud beside the others as in the video. A Mac's recorder can write the computer's sound on one track and the microphone on another. A note says which tracks the new video has, and of several how loud each is; `sound-tracks`, as `2` or `"1,2"`, takes the ones you name. Where the tracks go over -1 dBTP together, all of them are turned down by the same few dB, and a note says by how many.
 - The video's title, place and other tags, its chapters, its timecode and its subtitles are left out. The new file carries one comment, which says that easysfxkit made it and names no file.
 - A card shows the picture at its moment, the one just before and the one just after, with the part that changed enlarged where one is found. There are eight cards on a sheet and twelve sheets at most; SOUNDS.md lists every moment.
 - A look writes `look-1.png` and on, or the sheet, with SOUNDS.md and `moments.json`, in `easysfxkit-demo.look`.
@@ -190,6 +191,10 @@ Options:
                     (default: laptop)
   --level <dB>      every effect louder or quieter, -12 to 12 (default: 0)
   --keys-level <dB> the keys louder or quieter on top of that, -12 to 12
+  --sound-tracks <n>
+                    which of the video's sound tracks to use, such as 2, or
+                    1,2 for two as one (default: those a player plays
+                    together)
   --look [<times>]  only look, with no video and no sound. Without moments:
                     look-1.png to look-4.png, pictures of the video each with
                     its time as --add takes it, and how much each changes.
@@ -231,7 +236,7 @@ npx easysfxkit@latest demo.mp4 --look "41.2-41.7, 48.6-49.1"
 
 The first and the fourth need a `steps.json` beside the video.
 
-In the parameters `add` is a list of texts, numbers may be numbers or text, `anyway` and `json` are true or false, and `look` is true, false or stretches of time. `"add": [14]` is the moment with that number. A member easysfxkit does not know is refused, and so is a value its option does not take, each with exit code 2 and one line that says what it takes. A file that cannot be read or a disk that is full ends the run with exit code 1. `--params <file>` reads the parameters from a file it keeps, and `--params -` from stdin.
+In the parameters `add` is a list of texts, numbers may be numbers or text, `sound-tracks` may be a list of numbers too, `anyway` and `json` are true or false, and `look` is true, false or stretches of time. `"add": [14]` is the moment with that number. A member easysfxkit does not know is refused, and so is a value its option does not take, each with exit code 2 and one line that says what it takes. A file that cannot be read or a disk that is full ends the run with exit code 1. `--params <file>` reads the parameters from a file it keeps, and `--params -` from stdin.
 
 The video is read as what it holds, never by its name: MP4, M4V, MOV, 3GP, WebM, Matroska, IVF, AVI, FLV, MPEG-TS, MPEG-PS and MXF. H.264 and HEVC lie in an MPEG-TS, and at times in an AVI or an MXF, in another form than in an MP4: ffmpeg brings them into it as it copies them, and the finished picture is held against such a copy. An address, a playlist, a named pipe and a device are refused.
 
@@ -239,7 +244,7 @@ The video is read as what it holds, never by its name: MP4, M4V, MOV, 3GP, WebM,
 
 1. Reads the video's packets with ffmpeg: the time of every picture, the frame rate and whether it holds steady, the size, and what sound it has.
 2. Reads the list, and makes of it and of `kinds`, `skip` and `add` the moments that sound and the ones that stay silent, each with the reason.
-3. Decodes the video's first sound track and measures how loud it is, as a whole and around each moment, by ITU-R BS.1770, and how much it changes, which tells music and a voice from noise.
+3. Decodes the video's sound, of several tracks the ones that play together as one, and measures how loud it is, as a whole and around each moment, by ITU-R BS.1770, and how much it changes, which tells music and a voice from noise.
 4. Makes each sound in code, from short knocks, tones that ring out and noise, with small differences from one click or key to the next that depend on its moment alone, so that the same list gives the same sounds.
 5. Lays each sound so that its knock is on the time of its moment, holds the sum under the ceiling by turning effects down, encodes it, and measures the encoded file. Where the encoder pushed a peak over the ceiling it goes again, four times at most.
 6. Puts the new sound beside the copied picture, reads the finished file back, draws the sheet and writes the list.
@@ -254,7 +259,7 @@ The video is read as what it holds, never by its name: MP4, M4V, MOV, 3GP, WebM,
 - It does not see whether something happens on the screen at a time you give. The sheet is there for that.
 - Keys spread over a stretch are a guess at a rhythm and do not follow the letters on the screen one by one. For that, give each its own `key` and time.
 - Whether a video has clicks in its sound already is a guess from how suddenly its sound rises at the moments, and it needs three moments that sound or more. It can miss them, in loud music or where they come very evenly, and it can ask where there are none.
-- Only the first sound track is read; a note says when there are more. More than two channels are brought to two.
+- Which sound tracks play together an MP4 or a MOV says itself: those that are on, but of several that stand for one another, as OBS writes them, the first alone. Another kind of file is not asked, so of a WebM, a Matroska file or an MPEG-TS the new video has the first track, also where the file marks another one as the one to play, and `sound-tracks` takes others. Tracks are added as they are: a voice too quiet beside the computer's sound stays too quiet. More than two channels are brought to two.
 - A video whose frame rate does not hold steady takes times in seconds and not in frames.
 - A picture that neither an MP4 nor a WebM holds as it is, such as ProRes, or that of most WMV, DV, old FLV and old 3GP files, is refused, and the refusal gives the ffmpeg command that makes a copy that works.
 - A video easysfxkit made is refused, as its effects are in its sound already: give the video it was made from.

@@ -5,6 +5,7 @@
 // and the purity test reads them too.
 
 const LONG = "9".repeat(200);
+const TRACKS = /^--sound-tracks takes the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2$/;
 
 // Calls build() refuses, each with these words. `only` names the one reader
 // that can be given it.
@@ -54,7 +55,8 @@ const REFUSALS = [
   [{ video: "d.mp4", level: LONG }, /^--level takes -12 to 12 dB/],
   [{ video: "d.mp4", level: "0x1" }, /^--level takes -12 to 12 dB/],
   [{ video: "d.mp4", "keys-level": "-12.5" }, /^--keys-level takes -12 to 12 dB/],
-  [{ video: "d.mp4", wat: "x" }, /^Unknown option: --wat; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, look, anyway, json$/],
+  ...["mic", "0", "1-2", "1,,2", "1.5", "100", "-1", "1,".repeat(60)].map((tracks) => [{ video: "d.mp4", "sound-tracks": tracks }, TRACKS]),
+  [{ video: "d.mp4", wat: "x" }, /^Unknown option: --wat; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, sound-tracks, look, anyway, json$/],
   // What only the parameters can give.
   [{ video: "d.mp4", kinds: ["clicks", "noises"] }, /^--kinds takes some of clicks, .*, or none, not noises$/, "params"],
   [{ video: "d.mp4", kinds: [] }, /^--kinds takes some of clicks, .*, or none, not \[\]$/, "params"],
@@ -72,6 +74,8 @@ const REFUSALS = [
   [{ video: "d.mp4", skip: 11.3 }, /^--skip takes a letter of a run as text, for example "11\.3", as a number would lose a last 0$/, "params"],
   [{ video: "d.mp4", skip: true }, /^--skip takes a text or a whole number, not true$/, "params"],
   [{ video: "d.mp4", level: null }, /^--level takes a text or a finite number, not null$/, "params"],
+  ...[0, 1.5, [], ["1", null], [[1]]].map((tracks) => [{ video: "d.mp4", "sound-tracks": tracks }, TRACKS, "params"]),
+  [{ video: "d.mp4", "sound-tracks": true }, /^--sound-tracks takes the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2, not true$/, "params"],
   [{ video: "d.mp4", look: "yes" }, /^--look takes true for the whole video, or stretches of time with commas between them, such as "12\.3-14, 20-21\.5", not "yes"$/],
   [{ video: "d.mp4", look: 7 }, /^--look takes true or false, or stretches of time such as "12\.3-14", not 7$/, "params"],
   [{ video: "d.mp4", look: {} }, /^--look takes true or false, or stretches of time such as "12\.3-14", not \{\}$/, "params"],
@@ -90,9 +94,9 @@ const REFUSALS = [
   [{ video: "d.mp4", look: Array(13).fill("1-2").join(",") }, /^--look takes at most 12 stretches of time, as it has 48 pictures for all of them, and was given 13: look at the others in a second look$/],
   [{ video: "d.mp4", look: "1-2,".repeat(600) }, /^--look takes at most 12 stretches of time, and was given 2400 characters$/],
   [{ video: "d.mp4", help: true }, /^--help is not an option of the parameters; see easysfxkit --help$/, "params"],
-  [{ video: "d.mp4", volume: -6 }, /^Unknown option: --volume; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, look, anyway, json$/],
+  [{ video: "d.mp4", volume: -6 }, /^Unknown option: --volume; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, sound-tracks, look, anyway, json$/],
   [{ video: "d.mp4", "--level": 3 }, /^Unknown option: --level; the parameters name each option by its flag without the two dashes$/, "params"],
-  [JSON.parse('{"video": "d.mp4", "__proto__": {"look": true}}'), /^Unknown option: --__proto__; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, look, anyway, json$/, "params"],
+  [JSON.parse('{"video": "d.mp4", "__proto__": {"look": true}}'), /^Unknown option: --__proto__; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, sound-tracks, look, anyway, json$/, "params"],
 ];
 
 // Calls build() takes, each with what it makes of it past the defaults.
@@ -129,10 +133,14 @@ const TAKEN = [
   [{ video: "d.mp4", look: "12.3, 300f" }, { look: [{ at: { seconds: 12.3 } }, { at: { frames: 300 } }] }],
   [{ video: "d.mp4", look: ["12.3-14", "3, 4-5"] }, { look: [{ from: { seconds: 12.3 }, to: { seconds: 14 } }, { at: { seconds: 3 } }, { from: { seconds: 4 }, to: { seconds: 5 } }] }, "params"],
   [{ video: "d.mp4", skip: 7, level: 1e-7, "keys-level": -3.5, look: false }, { skip: [{ n: 7, letter: null }], level: 1e-7, keysLevel: -3.5 }, "params"],
+  [{ video: "d.mp4", "sound-tracks": "2" }, { soundTracks: [1] }],
+  [{ video: "d.mp4", "sound-tracks": " 2, 1" }, { soundTracks: [0, 1] }],
+  [{ video: "d.mp4", "sound-tracks": 2 }, { soundTracks: [1] }, "params"],
+  [{ video: "d.mp4", "sound-tracks": [1, "3"] }, { soundTracks: [0, 2] }, "params"],
   [{ video: "d.mp4", add: "3 tap" }, { add: [{ at: 1, from: { seconds: 3 }, to: null, word: "tap", count: null }] }, "params"],
   [{ video: "d.mp4", add: [14] }, { add: [{ at: 1, n: 14 }] }, "params"],
 ];
-const DEFAULTS = { help: false, version: false, json: false, video: "d.mp4", moments: null, out: null, add: [], skip: [], kinds: null, mouse: null, keyboard: null, level: 0, keysLevel: 0, look: null, anyway: false };
+const DEFAULTS = { help: false, version: false, json: false, video: "d.mp4", moments: null, out: null, add: [], skip: [], kinds: null, mouse: null, keyboard: null, level: 0, keysLevel: 0, soundTracks: null, look: null, anyway: false };
 
 // The command line that gives the same call.
 function argvOf({ video, ...params }) {

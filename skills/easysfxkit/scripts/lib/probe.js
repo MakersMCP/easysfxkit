@@ -17,6 +17,8 @@ const { damaged, boxes, ownLines, noStream, noIndex, indexError, refusedByBoxes,
 const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
 const { headOf, packetsOf } = require("./packets");
+const { ofFile } = require("./given");
+const { statedSound, heardOf, inWords, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
 const { ArgumentError } = require("./errors");
 
 // The lengths a run takes, in seconds, and the most pictures it reads: that long
@@ -311,17 +313,44 @@ async function matrixOf(input, height) {
   return height >= 720 ? "bt709" : null;
 }
 
-// How many channels the first sound stream has, by the head of a WAV ffmpeg
-// makes of its first moment, which reads the same whatever its version; 2
-// where it gives none, as of a stream with nothing in it.
-async function channelsOf(input) {
+// The sound tracks a run hears of a video, out of all its `tracks`, how many channels
+// each has: the ones it was `asked` for, by their places from 0, else those a player
+// plays together (tracks.js), each with its number from 1. And `others`, the numbers
+// of the rest that this ffmpeg reads.
+function hearing(file, format, tracks, asked) {
+  const reads = tracks.map((channels) => channels !== null);
+  if (asked) {
+    const name = quoted(path.basename(file));
+    const past = asked.filter((n) => n >= tracks.length).map((n) => n + 1);
+    if (past.length) throw new ArgumentError(`--sound-tracks asks for ${inWords(past)}, and ${name} has ${tracks.length > 1 ? `${tracks.length} sound tracks` : tracks.length ? "one sound track" : "no sound track"}`);
+    const unread = asked.filter((n) => !reads[n]).map((n) => n + 1);
+    if (unread.length) throw new ArgumentError(`--sound-tracks asks for ${inWords(unread)}, which this ffmpeg does not read in ${name}`);
+  }
+  const places = asked || heardOf(reads.map((read) => ({ codec: read ? "read" : "none" })), format === "mov" && tracks.length > 1 ? stated(file) : null);
+  return { hears: places.map((n) => ({ track: n + 1, channels: tracks[n] || 2 })), others: tracks.map((_, n) => n + 1).filter((track) => reads[track - 1] && !places.includes(track - 1)) };
+}
+// What the index of an MP4 or a MOV says of its sound tracks, or null.
+function stated(file) {
   try {
-    const { chunks } = await run(["-v", "error", ...input, "-map", "0:a:0", "-vn", "-frames:a", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"]);
+    return ofFile(where(file), statedSound);
+  } catch {
+    return null;
+  }
+}
+
+// How many channels the sound stream numbered `stream` from 0 has, by the head of a
+// WAV ffmpeg makes of its first moment, which reads the same whatever its version; 2
+// where it gives none, as of a stream with nothing in it, and null for one this ffmpeg
+// has no decoder of. An iPhone writes the sound of a video a second time in such a
+// form, for headphones, which ffmpeg 9 names and cannot read.
+async function channelsOf(input, stream) {
+  try {
+    const { chunks } = await run(["-v", "error", ...input, "-map", `0:a:${stream}`, "-vn", "-frames:a", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"]);
     const head = Buffer.concat(chunks);
     return (head.length > 24 && head.readUInt16LE(22)) || 2;
   } catch (err) {
     if (err.stopped || err.unstarted) throw err;
-    return 2;
+    return noDecoder(ownLines(err.said, input[input.length - 1])) ? null : 2;
   }
 }
 
@@ -349,11 +378,12 @@ function within() {
 // that holds steady, its size, what sound it has, and whether easysfxkit made
 // it. One frame is copied into the container the result goes into, to see that
 // it holds the picture as it is, and with `sound`, as a run that writes a video
-// asks, this ffmpeg has to be able to write that container's sound.
+// asks, this ffmpeg has to be able to write that container's sound. `asked` are the
+// sound tracks to hear in place of those a player plays (hearing()).
 // Refused with the reason when the video cannot be read, is cut short or
 // damaged, has no picture or a still one, or holds a picture neither container
 // takes without coding it again.
-async function probe(file, { sound = true } = {}) {
+async function probe(file, { sound = true, asked = null } = {}) {
   const name = path.basename(file);
   const at = where(file);
   // How every call here opens it: by the format its own first bytes tell,
@@ -441,9 +471,12 @@ async function probe(file, { sound = true } = {}) {
   const container = containerOf(picture.codec_id, format);
   await holds(file, input, container);
   if (sound && container === "webm") await opusReady(file);
-  const [{ sounds, subtitles, more }, comment, size, channels] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input), channelsOf(input)]).catch((err) => {
+  const [{ sounds, subtitles, more }, comment, size] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input)]).catch((err) => {
     throw err.stopped || err.unstarted || err.message.startsWith("Cannot read") ? err : new Error(`Cannot read ${file}: ${err.message}`);
   });
+  const tracks = [];
+  for (let n = 0; n < sounds.length; n++) tracks.push(n < TRACKS_MOST ? await channelsOf(input, n) : null);
+  const { hears, others } = hearing(file, format, tracks, asked);
   // A recording of the screen with no sound, as a browser makes it, holds a picture
   // where the screen changed and says of none how long it is shown: the last can
   // have stood until the recording was over, which a web app then writes into the
@@ -491,9 +524,14 @@ async function probe(file, { sound = true } = {}) {
     keys: packets.filter((p) => p.key).map((p) => since(p.at)).sort((a, b) => a - b),
     streamed: STREAMED.has(format),
     picture: read.hash,
-    sound: sounds[0] || null,
-    channels: sounds.length ? channels : 0,
+    // Of its `sounds` sound tracks those a run hears, the first of which `sound` and
+    // `channels` are of, the others it could, and whether it was told which.
+    sound: hears.length ? sounds[hears[0].track - 1] : null,
+    channels: hears.length ? hears[0].channels : 0,
     sounds: sounds.length,
+    hears,
+    others,
+    asked: Boolean(asked),
     subtitles: subtitles.length,
     made: MARK.test(comment.trim()),
   };

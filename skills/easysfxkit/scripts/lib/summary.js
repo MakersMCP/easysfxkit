@@ -175,10 +175,11 @@ function beside(dir) {
   return undefined;
 }
 
-// What every next call says again of this run: its levels, and that the user
-// said to go on over sounds the video has. The kinds, the mouse and the
+// What every next call says again of this run: its levels, the sound tracks it was
+// told to take, and that the user said to go on over sounds the video has. The kinds, the mouse and the
 // keyboard are in the list.
-const again = ({ options }) => ({ level: options.level, "keys-level": options.keysLevel, anyway: options.anyway });
+const again = ({ options }) => ({ level: options.level, "keys-level": options.keysLevel, "sound-tracks": tracksOf(options), anyway: options.anyway });
+const tracksOf = ({ soundTracks }) => (soundTracks ? soundTracks.map((n) => n + 1).join(",") : undefined);
 
 // The call that goes on from this run's list, with `more` in it.
 function nextCall({ options, dir }, more = {}) {
@@ -209,7 +210,7 @@ const offered = new WeakMap();
 function question(result, heard) {
   const { options, moments, notes, source, info } = result;
   // The call as it was given, for one that says the same again.
-  const given = { video: options.video, moments: options.moments, ...edits(options), mouse: options.mouse, keyboard: options.keyboard, level: options.level, "keys-level": options.keysLevel, anyway: options.anyway, out: options.out };
+  const given = { video: options.video, moments: options.moments, ...edits(options), mouse: options.mouse, keyboard: options.keyboard, level: options.level, "keys-level": options.keysLevel, "sound-tracks": tracksOf(options), anyway: options.anyway, out: options.out };
   const calls = new Map();
   const again = (more) => {
     const params = { ...given, ...more };
@@ -325,7 +326,7 @@ function afterLook(result) {
   const out = options.out ? beside(options.out) : undefined;
   return {
     one,
-    look: looked.every ? null : { video: options.video, look: closer(result), out },
+    look: looked.every ? null : { video: options.video, look: closer(result), "sound-tracks": tracksOf(options), out },
     add: moments.length ? nextCall(result, { add: [`${one} click`] }) : { video: options.video, add: [`${one} click`], mouse: options.mouse, keyboard: options.keyboard, ...again(result), out },
   };
 }

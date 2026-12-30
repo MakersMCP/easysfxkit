@@ -19,6 +19,7 @@ const { programPath, placesOf, isBare, wholePath, findProgram } = require("./pro
 const { damaged, boxes, inColor, plain, failure, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
 const { tell } = require("./media");
 const { ofFile, keepGiven, changedGiven } = require("./given");
+const { asOne } = require("./tracks");
 const { UNSHOWN, unneeded } = require("./unseen");
 const { cut } = require("./params");
 const { saying } = require("./said");
@@ -688,7 +689,9 @@ function call(file, args, input, { writes = null, cwd, each = null, quiet = QUIE
 // What a call of run() writes to its stdout, as an iterable of Buffers, for
 // another call to take on its stdin. ffmpeg waits while a chunk is not taken, and
 // ends at the next one where nobody asks for more.
-async function* flowing(args, input = null, options = {}) {
+const flowing = (args, input = null, options = {}) => handed((each) => run(args, input, { ...options, each }));
+// The same of whatever hands its chunks to the `each` that `begin` is given.
+async function* handed(begin) {
   let chunk = null;
   let ended = false;
   let left = false;
@@ -700,7 +703,7 @@ async function* flowing(args, input = null, options = {}) {
     come();
     return new Promise((resolve) => (go = resolve));
   };
-  const ran = run(args, input, { ...options, each }).finally(() => {
+  const ran = begin(each).finally(() => {
     ended = true;
     come();
   });
@@ -832,13 +835,16 @@ async function floats(chunks) {
 // With `each` the samples go to it as they come, as Buffers of whole pairs of
 // floats, and the number of pairs is what comes back; without it the floats
 // themselves do, all of them held.
+// Of `several` streams, each { stream, channels }, the one sound they make comes
+// back, `most` seconds of it (asOne() in tracks.js), `gain` dB louder.
 // Refused when it cannot be read, or is cut short or damaged: an MP4 or a MOV
 // whose index stops part way by its own boxes, as ffmpeg may read part of one
 // and say nothing, or comes after an ID3v2 tag (see refusedByBoxes() in
 // unread.js), and any file ffmpeg says so of as it reads.
 const PAIR = 8;
-async function decode(file, { from = 0, most, stream = 0, mono = false, each = null }) {
+async function decode(file, { from = 0, most, stream = 0, mono = false, several = null, gain = 0, each = null }) {
   const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : [])];
+  const one = several ? ["-filter_complex", `${asOne(several.map((track) => ({ index: `a:${track.stream}`, channels: track.channels })), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
   const at = where(file);
   const { input } = opening(file);
   const layout = boxes(at);
@@ -855,7 +861,7 @@ async function decode(file, { from = 0, most, stream = 0, mono = false, each = n
   };
   let read;
   try {
-    read = await run(["-v", "error", "-copyts", ...input, "-map", `0:a:${stream}`, "-vn", "-af", filters.join(","), "-ac", "2", "-ar", String(RATE), "-f", "f32le", "pipe:1"], null, { each: each ? whole : null, keeps: Infinity });
+    read = await run(["-v", "error", "-copyts", ...input, ...one, "-ac", "2", "-ar", String(RATE), "-f", "f32le", "pipe:1"], null, { each: each ? whole : null, keeps: Infinity });
   } catch (err) {
     if (err.unstarted || err.stopped || err.said === undefined) throw err;
     // ffmpeg says why early and sums up last, so all it said is searched.
@@ -911,7 +917,8 @@ async function encodeWav(samples, file) {
 
 // EBU R128 loudness as ffmpeg's ebur128 meter reads it: integrated
 // loudness (LUFS), true peak (dBTP, oversampled), loudness range (LU).
-// Silence reads -Infinity. loudnorm measures the same way but upsamples
+// Silence reads -Infinity, and what holds samples that are no numbers NaN or
+// Infinity. loudnorm measures the same way but upsamples
 // everything to 192 kHz first, which is ten times slower. framelog=verbose
 // keeps the meter's line for every 100 ms out of what -v info prints;
 // ffmpeg 4.4 has no quieter value, and the summary is the same.
@@ -920,16 +927,17 @@ const METER = "ebur128=peak=true:framelog=verbose";
 function summary(stderr) {
   const said = stderr.slice(stderr.lastIndexOf("Integrated loudness:"));
   const read = (label) => {
-    const m = new RegExp(`${label}:\\s*(-?inf|-?[\\d.]+)`).exec(said);
+    const m = new RegExp(`${label}:\\s*(-?inf|-?nan|-?[\\d.]+)`).exec(said);
     if (!m) throw new Error("ffmpeg's ebur128 printed no measurement");
-    return /inf/.test(m[1]) ? -Infinity : Number(m[1]);
+    return /inf/.test(m[1]) ? (m[1] === "inf" ? Infinity : -Infinity) : Number(m[1]);
   };
   const integrated = read("I");
   return { integrated: integrated <= -70 ? -Infinity : integrated, truePeak: read("Peak"), range: read("LRA") };
 }
 
-async function measure(samples) {
-  const { stderr } = await run(["-v", "info", "-nostats", ...RAW, "-af", METER, "-f", "null", "-"], samples);
+// `before` are the filters it goes through first, as TO_METER in tracks.js.
+async function measure(samples, before = "") {
+  const { stderr } = await run(["-v", "info", "-nostats", ...RAW, "-af", `${before}${METER}`, "-f", "null", "-"], samples);
   return summary(stderr);
 }
 
@@ -943,4 +951,4 @@ async function measureFile(file, format = "mov") {
   return summary(stderr);
 }
 
-module.exports = { BLOCK, RATE, RAW, asGiven, allAsGiven, decode, encodeWav, flowing, gone, measure, measureFile, opening, quoted, ready, run, reason, unreadSound, stopChildren, where };
+module.exports = { BLOCK, RATE, RAW, asGiven, allAsGiven, decode, encodeWav, flowing, gone, handed, measure, measureFile, opening, quoted, ready, run, reason, unreadSound, stopChildren, where };

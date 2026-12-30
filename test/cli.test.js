@@ -25,7 +25,7 @@ test("--help prints the usage and --version the version, on stdout, and the usag
   const help = cli(["--help"]);
   assert.deepEqual([help.status, help.stderr], [0, ""]);
   assert.match(help.stdout, /^Usage: easysfxkit <video> --add /);
-  for (const name of ["add", "moments", "skip", "kinds", "mouse", "keyboard", "level", "keys-level", "look", "anyway", "out", "json", "params", "params-once"]) assert.match(help.stdout, new RegExp(`--${name}\\b`));
+  for (const name of ["add", "moments", "skip", "kinds", "mouse", "keyboard", "level", "keys-level", "sound-tracks", "look", "anyway", "out", "json", "params", "params-once"]) assert.match(help.stdout, new RegExp(`--${name}\\b`));
   for (const line of help.stdout.split("\n")) assert.ok(line.length <= 80, line);
   assert.doesNotMatch(help.stdout, /[\u2013\u2014]/);
   const version = cli(["-v"]);

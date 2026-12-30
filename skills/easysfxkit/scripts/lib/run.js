@@ -45,7 +45,7 @@ async function oneRun(options, log) {
     // file of the user's under any name a run may write stops this one.
     if (options.out) await claim(dir, NAMES, inputs, out.way);
     log("Reading the video");
-    const info = await probe(options.video, { sound: !options.look });
+    const info = await probe(options.video, { sound: !options.look, asked: options.soundTracks });
     taken(info);
     const { moments, notes, source } = await gather(options, info, { steps });
     // A look has pictures of the video where the call names stretches of it, or has

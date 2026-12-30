@@ -49,6 +49,10 @@ Options:
                     (default: laptop)
   --level <dB>      every effect louder or quieter, -12 to 12 (default: 0)
   --keys-level <dB> the keys louder or quieter on top of that, -12 to 12
+  --sound-tracks <n>
+                    which of the video's sound tracks to use, such as 2, or
+                    1,2 for two as one (default: those a player plays
+                    together)
   --look [<times>]  only look, with no video and no sound. Without moments:
                     look-1.png to look-4.png, pictures of the video each with
                     its time as --add takes it, and how much each changes.
@@ -76,11 +80,11 @@ frames at the video's own rate, as 375f. The files are files, not addresses.
 Needs Node 22 or newer and ffmpeg 4.4 or newer; set FFMPEG_PATH to an
 ffmpeg's whole path, or to its name on PATH, to pick it.`;
 
-const VALUED = new Set(["--add", "--moments", "--skip", "--kinds", "--mouse", "--keyboard", "--level", "--keys-level", "--out"]);
+const VALUED = new Set(["--add", "--moments", "--skip", "--kinds", "--mouse", "--keyboard", "--level", "--keys-level", "--sound-tracks", "--out"]);
 const SWITCHES = new Set(["--anyway", "--json"]);
 // What each member of the parameters takes: a file's path, a text, a number as
-// text or as a JSON number, a list of texts, a text or a list of them, or a
-// switch. A Map, so __proto__,
+// text or as a JSON number, a list of texts, a text or a list of them, the numbers
+// of sound tracks, or a switch. A Map, so __proto__,
 // constructor and toString are no members (kit lessons 3.5).
 const MEMBERS = new Map([
   ["video", "path"],
@@ -93,6 +97,7 @@ const MEMBERS = new Map([
   ["keyboard", "text"],
   ["level", "number"],
   ["keys-level", "number"],
+  ["sound-tracks", "tracks"],
   ["look", "look"],
   ...[...SWITCHES].map((flag) => [flag.slice(2), "switch"]),
 ]);
@@ -102,6 +107,7 @@ const KNOWN = `the parameters are ${[...MEMBERS.keys()].join(", ")}`;
 // that option's own words before any pattern reads it.
 const WORD_MOST = 100;
 const { cut, cutJson, writeAll } = require("./lib/params");
+const { tracksAsked } = require("./lib/tracks");
 
 // A value as an option's pattern reads it, or null past WORD_MOST.
 const word = (value) => {
@@ -190,7 +196,7 @@ const shown = (value) => (typeof value === "number" ? cut(String(value), 60) : c
 const STRETCHES = /^\s*\d[\d.:]*[fs]?\s*(?:[-,]\s*\d[\d.:fs,\s-]*)?$/i;
 
 // What each kind of member takes, in words.
-const TAKES = { path: "a file's path", text: "a text", numbers: "a text or a whole number", number: "a text or a finite number", list: "a list of texts", texts: "a text or a list of texts", switch: "true or false", look: 'true or false, or stretches of time such as "12.3-14"' };
+const TAKES = { path: "a file's path", text: "a text", numbers: "a text or a whole number", number: "a text or a finite number", list: "a list of texts", texts: "a text or a list of texts", switch: "true or false", tracks: "the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2", look: 'true or false, or stretches of time such as "12.3-14"' };
 
 function readObject(object) {
   const r = record("params");
@@ -200,7 +206,7 @@ function readObject(object) {
     if (!kind) throw new ArgumentError(name.startsWith("-") ? `Unknown option: ${cut(name)}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(name)}; ${KNOWN}`);
     const label = name === "video" ? name : `--${name}`;
     const text = typeof value === "string";
-    const fits = { path: text, text, numbers: text || typeof value === "number", number: text || (typeof value === "number" && Number.isFinite(value)), list: text || Array.isArray(value), texts: text || Array.isArray(value), switch: typeof value === "boolean", look: text || typeof value === "boolean" || Array.isArray(value) };
+    const fits = { path: text, text, numbers: text || typeof value === "number", number: text || (typeof value === "number" && Number.isFinite(value)), list: text || Array.isArray(value), texts: text || Array.isArray(value), switch: typeof value === "boolean", tracks: text || typeof value === "number" || Array.isArray(value), look: text || typeof value === "boolean" || Array.isArray(value) };
     if (!fits[kind]) throw new ArgumentError(`${label} takes ${name === "out" ? "a folder's path" : TAKES[kind]}, not ${shown(value)}`);
     // A NUL ends a name for the system and is in no option's value.
     if (text && value.includes("\0")) throw new ArgumentError(`${label} holds a NUL character, which no file's name and no option's value holds`);
@@ -219,6 +225,14 @@ function level(name, value) {
   const db = number(value);
   if (!(db >= -12 && db <= 12)) throw new ArgumentError(`--${name} takes -12 to 12 dB, for example -3`);
   return db;
+}
+
+// The places of the sound tracks a call names, from 0, or null where it names none.
+function tracks(value) {
+  if (value === undefined) return null;
+  const places = Array.isArray(value) || word(value) !== null ? tracksAsked(value) : null;
+  if (!places) throw new ArgumentError(`--sound-tracks takes ${TAKES.tracks}`);
+  return places;
 }
 
 // One word of a few, or null where none is given.
@@ -267,6 +281,7 @@ function build(r) {
     keyboard: oneOf("keyboard", raw.keyboard, ["laptop", "mechanical"]),
     level: level("level", raw.level),
     keysLevel: level("keys-level", raw["keys-level"]),
+    soundTracks: tracks(raw["sound-tracks"]),
     look: raw.look === undefined ? null : parseLook(raw.look),
     anyway: r.switches.has("anyway"),
   };

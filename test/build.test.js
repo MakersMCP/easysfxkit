@@ -82,7 +82,7 @@ test("a time of add becomes a place in the video, frames at its own rate, and on
 test("a long value is refused in the time of a short one: no pattern of the call reads past a value's bound", () => {
   const long = "1".repeat(1 << 20);
   const began = process.hrtime.bigint();
-  for (const params of [{ level: long }, { mouse: long }, { kinds: `${long},` }, { skip: long }, { add: [`${long} click`] }, { add: [`1 ${long}`] }]) assert.ok(words(() => fromParams({ video: "d.mp4", ...params })).refused.length < 700);
+  for (const params of [{ level: long }, { mouse: long }, { kinds: `${long},` }, { skip: long }, { "sound-tracks": long }, { add: [`${long} click`] }, { add: [`1 ${long}`] }]) assert.ok(words(() => fromParams({ video: "d.mp4", ...params })).refused.length < 700);
   assert.ok(Number(process.hrtime.bigint() - began) / 1e6 < 1000);
 });
 
@@ -92,7 +92,7 @@ test("the objects README.md and SKILL.md show are calls the kit takes, and both 
     const shown = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
     assert.ok(shown.length, name);
     for (const object of shown) fromParams(object);
-    for (const option of ["video", "add", "moments", "skip", "kinds", "mouse", "keyboard", "level", "keys-level", "look"]) assert.ok(text.includes(`\`${option}\``), `${name} does not name ${option}`);
+    for (const option of ["video", "add", "moments", "skip", "kinds", "mouse", "keyboard", "level", "keys-level", "sound-tracks", "look"]) assert.ok(text.includes(`\`${option}\``), `${name} does not name ${option}`);
     for (const word of WORDS.keys()) assert.ok(text.includes(word), `${name} does not name ${word}`);
     for (const m of text.matchAll(/`"([^"`]*)"`/g)) if (/^\d/.test(m[1]) && / /.test(m[1]) && !m[1].includes(",")) parseAdd(m[1], 1);
     // No em dash or en dash.

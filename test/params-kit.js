@@ -32,7 +32,7 @@ const leftAs = (file) => `, and ${asNamed(file)} was left as it was`;
 const removedAs = (file) => `, and ${asNamed(file)} was removed`;
 const HOW = 'give the parameters as one JSON object, like {"video": "demo.mp4", "add": ["12.3 click"]}';
 // What a refusal of a member the kit does not know says after its name.
-const KNOWN = "; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, look, anyway, json";
+const KNOWN = "; the parameters are video, moments, out, add, skip, kinds, mouse, keyboard, level, keys-level, sound-tracks, look, anyway, json";
 // A video no run finds, so a run given it ends before any work.
 const NO_VIDEO = "no-video.mp4";
 const notThere = (more = "") => `easysfxkit: Cannot read ${NO_VIDEO}: no such file${more}\n`;
