@@ -1,6 +1,6 @@
 {
   "name": "easysfxkit",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Put clicks, keys and other small sounds on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is. Every sound is made by its own code.",
   "author": {
     "name": "Emin Budak",
