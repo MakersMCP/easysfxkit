@@ -69,10 +69,13 @@ const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info
 //
 // A packet whose own length goes `over` the video's end (see probe()) is given the time
 // to that end the same way, as the file would say that its picture stands there for
-// seconds after the sound.
+// seconds after the sound: `over` is how long the last one stands, and the file's last
+// packet, where that is another one, then lasts no longer either, as whoever reads the
+// file next takes the last picture's length from it.
 async function mux(info, sound, out) {
   const which = info.stands !== null ? `eq(N,${info.frames - 1})` : info.over ? `lt(PTS*TB,${info.seconds})*gt((PTS+DURATION)*TB,${info.seconds})` : "";
-  const holds = which && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(${which},${info.seconds}/TB-PTS,DURATION)'`] : [];
+  const rest = info.stands === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${info.over.toFixed(6)}/TB),DURATION)` : "DURATION";
+  const holds = which && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(${which},${info.seconds}/TB-PTS,${rest})'`] : [];
   if (holds.length) {
     try {
       return await lay(info, sound, out, 0, ["-bsf:v", ...holds]);

@@ -15,6 +15,8 @@ const { forgetGiven } = require(path.join(LIB, "given"));
 const { ArgumentError } = require(path.join(LIB, "errors"));
 const { gather } = require(path.join(LIB, "moments"));
 const { pictures } = require(path.join(LIB, "sheet"));
+const { statedEnd } = require(path.join(LIB, "tracks"));
+const { asNine } = require("./fixtures/nine");
 const { readObject, build } = require("../skills/easysfxkit/scripts/easysfxkit");
 
 const refused = (file, expected, options) => assert.rejects(probe(file, options), (err) => (assert.match(err.message, expected), true));
@@ -134,11 +136,23 @@ test("a recording whose last picture is stored ahead of one shown before it ends
   ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", ...VFR, "-c:v", "libx264", "-bf", "1", "-x264-params", "b-adapt=0", "-pix_fmt", "yuv420p", late]);
   const { seconds, frames } = await probe(late);
   assert.ok(frames === 5 && seconds > 11.999 && seconds < 12.38, `${frames} pictures, ${seconds} s`);
-  const run = withParams({ video: late, add: ["1.5 pop"], out: "last-ahead" });
-  assert.equal(run.status, 0, run.stderr);
-  const made = fs.readFileSync(path.join(dir, "last-ahead", "video.mp4"));
-  const says = made.readUInt32BE(made.indexOf("elst") + 12) / made.readUInt32BE(made.indexOf("mvhd") + 16);
-  assert.ok(Math.abs(says - seconds) < 0.03, `${says} of ${seconds}`);
+  // One whose every picture says how long it stands, made again by ffmpeg, has those
+  // times beside its packets, on any version. ffmpeg 9.1 has 7.16 s beside the one stored
+  // last, the time until the next one is shown.
+  const [each, again] = ["last-each.mp4", "last-again.mp4"].map((name) => path.join(dir, name));
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", ...VFR, "-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p", each]);
+  ffmpeg(["-i", each, ...VFR, "-c:v", "libx264", "-bf", "1", "-x264-params", "b-adapt=0", "-pix_fmt", "yuv420p", again]);
+  const sets = /^ +-duration /m.test(spawnSync(FFMPEG, ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout);
+  for (const [name, video, env = process.env] of [["last-ahead", late], ["last-nine", late, asNine(dir)], ["last-again", again]]) {
+    const run = withParams({ video, add: ["1.5 pop"], out: name, json: true }, { env });
+    assert.equal(run.status, 0, run.stderr);
+    const length = JSON.parse(run.stdout).video.seconds;
+    assert.ok(length > 11.999 && length < 12.38, `${name}: ${length}`);
+    const fd = fs.openSync(path.join(dir, name, "video.mp4"));
+    const { lasts, until } = statedEnd(fd);
+    fs.closeSync(fd);
+    assert.ok(Math.abs(until - length) < (sets ? 0.03 : 0.38) && lasts < 0.41, `${name}: ${lasts} to ${until} of ${length}`);
+  }
   // One whose file says that its last picture stands for two seconds is that long.
   const on = path.join(dir, "last-on.mp4");
   ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", ...VFR, "-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p", on]);

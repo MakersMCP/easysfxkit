@@ -18,7 +18,7 @@ const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
 const { headOf, packetsOf } = require("./packets");
 const { ofFile } = require("./given");
-const { statedSound, heardOf, inWords, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
 const { ArgumentError } = require("./errors");
 
 // The lengths a run takes, in seconds, and the most pictures it reads: that long
@@ -326,13 +326,15 @@ function hearing(file, format, tracks, asked) {
     const unread = asked.filter((n) => !reads[n]).map((n) => n + 1);
     if (unread.length) throw new ArgumentError(`--sound-tracks asks for ${inWords(unread)}, which this ffmpeg does not read in ${name}`);
   }
-  const places = asked || heardOf(reads.map((read) => ({ codec: read ? "read" : "none" })), format === "mov" && tracks.length > 1 ? stated(file) : null);
+  const places = asked || heardOf(reads.map((read) => ({ codec: read ? "read" : "none" })), format === "mov" && tracks.length > 1 ? stated(file, statedSound) : null);
   return { hears: places.map((n) => ({ track: n + 1, channels: tracks[n] || 2 })), others: tracks.map((_, n) => n + 1).filter((track) => reads[track - 1] && !places.includes(track - 1)) };
 }
-// What the index of an MP4 or a MOV says of its sound tracks, or null.
-function stated(file) {
+// What the index of an MP4 or a MOV says of its tracks, as one of the readers of
+// tracks.js takes it from there, or null.
+function stated(file, reader) {
   try {
-    return ofFile(where(file), statedSound);
+    // ofFile() gives it the open file and what the disk says of it: the first alone.
+    return ofFile(where(file), (fd) => reader(fd));
   } catch {
     return null;
   }
@@ -420,20 +422,21 @@ async function probe(file, { sound = true, asked = null } = {}) {
   const durations = packets.map((p) => p.duration).filter((d) => d > 0);
   const middle = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
   const step = gaps.length ? middle(gaps) : durations.length ? middle(durations) : 0;
-  // An MP4 or a MOV says of a packet how long it is until the next one is
-  // decoded. That is how long its picture is shown only where they are stored
-  // in the order they are shown in: of a recording that ffmpeg left the
-  // repeated frames out of, the last picture can be followed by one shown
-  // before it, and seconds stand beside it that are no time of its own. The
-  // file's last packet alone has its own length there, and no picture stands
-  // longer after the last one comes.
-  const own = format === "mov" && packets.length ? packets[packets.length - 1].duration : 0;
+  // How long the last picture stands an MP4 or a MOV says beside its packet only
+  // where tracks.js lastStands() finds it so. Any other file says it of each.
   let first = Infinity;
   let last = -Infinity;
+  let final = { at: -Infinity, duration: 0 };
+  let before = false;
   for (const p of packets) {
     first = Math.min(first, p.at);
-    const stands = own > 0 ? Math.min(p.duration, own) : p.duration;
-    last = Math.max(last, p.at + (stands > 0 ? stands : step));
+    last = Math.max(last, p.at + (p.duration > 0 ? p.duration : step));
+    before = p.at < final.at;
+    if (p.at > final.at) final = p;
+  }
+  if (format === "mov" && packets.length) {
+    const its = { at: final.at * unit, own: final.duration * unit, tail: packets[packets.length - 1].duration * unit, before: before && !read.ends };
+    last = final.at + (lastStands(its, stated(file, statedEnd)) / unit || step);
   }
   // Where the picture starts on the video's timeline, and how long it is
   // from its first frame.
@@ -508,8 +511,9 @@ async function probe(file, { sound = true, asked = null } = {}) {
     // When its last picture comes, where the file's length alone says how long that
     // one stands, else null.
     stands: stands ? since(times[times.length - 1]) : null,
-    // Whether a packet says that its picture stands well past that end (see `own`).
-    over: packets.some((p) => (p.at + p.duration - last) * unit > 0.05),
+    // How long the last picture stands, where a packet says that its own does so well
+    // past that end, else 0.
+    over: packets.some((p) => (p.at + p.duration - last) * unit > 0.05) ? (last - final.at) * unit : 0,
     start,
     fps: steady ? nominal(places / span) : frames / seconds,
     steady,
