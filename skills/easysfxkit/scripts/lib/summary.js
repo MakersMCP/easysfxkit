@@ -368,7 +368,7 @@ function levels({ laid }) {
   else if (before.heard === "silence") said.push(`The sound the video had is silent. With the effects it is at ${lufs(after.lufs)}, its true peak at ${peak(after.peak)}`);
   else {
     said.push(`Before: ${lufs(before.lufs)}, true peak ${peak(before.peak)}${HEARD[before.heard] ? `; ${HEARD[before.heard]}` : ""}`, `After: ${lufs(after.lufs)}, true peak ${peak(after.peak)}`);
-    if (before.peak > -1 && after.peak > -1) said.push("The sound the video had is over -1 dBTP by itself and stays as it is, so the new video is over it too");
+    if (before.peak > -1 && after.peak > -1) said.push(`The sound the video had is over -1 dBTP by itself${before.moved ? "" : " and stays as it is"}, so the new video is over it too`);
   }
   return said;
 }
@@ -482,7 +482,7 @@ function soundsMarkdown(result) {
 // is null.
 function asJson(result) {
   const { dir, options, info, moments, source, notes, laid, looked, files, removed } = result;
-  const level = (one) => one && { ...one, lufs: Number.isFinite(one.lufs) ? round(one.lufs, 1) : null, peak: Number.isFinite(one.peak) ? round(one.peak, 1) : null };
+  const level = (one) => one && { ...one, moved: undefined, lufs: Number.isFinite(one.lufs) ? round(one.lufs, 1) : null, peak: Number.isFinite(one.peak) ? round(one.peak, 1) : null };
   const rows = soundRows(moments);
   const counts = (some, by) => Object.fromEntries([...tally(some, by)].map(([key, list]) => [key, list.length]));
   return {

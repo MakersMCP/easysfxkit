@@ -19,7 +19,7 @@ const { run } = require("./audio");
 // or lost its own sound.
 function headOf(crc) {
   const head = new Map();
-  for (const [, key, number, value] of crc.matchAll(/^#(media_type|codec_id|dimensions) (\d+): (.*)$/gm)) head.set(Number(number), { ...head.get(Number(number)), [key]: value });
+  for (const [, key, number, value] of crc.matchAll(/^#(media_type|codec_id|dimensions|channel_layout_name) (\d+): (.*)$/gm)) head.set(Number(number), { ...head.get(Number(number)), [key]: value });
   return [...head.values()];
 }
 

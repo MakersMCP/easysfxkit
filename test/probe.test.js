@@ -11,6 +11,7 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { dir, LIB, FFMPEG, film, ffmpeg, withParams, VFR, VP8 } = require("./helpers");
 const { probe, taken, frameAt, frameTime, frameNumber, goodCopy, mark } = require(path.join(LIB, "probe"));
+const labels = require("./fixtures/chan");
 const { forgetGiven } = require(path.join(LIB, "given"));
 const { ArgumentError } = require(path.join(LIB, "errors"));
 const { gather } = require(path.join(LIB, "moments"));
@@ -434,6 +435,82 @@ test("a picture neither container holds is refused with a whole command, and tha
   assert.equal(made.status, 0, made.stderr);
   const copy = await probe(path.join(dir, "good-copy.mp4"));
   assert.deepEqual([copy.container, copy.codec, copy.width, copy.height, copy.frames, copy.sound], ["mp4", "h264", 160, 96, 50, "aac"]);
+});
+
+// The copy that the command of a refusal makes, in a folder of its own, and the command.
+async function copied(file) {
+  let said = "";
+  await probe(file).catch((err) => (said = err.message));
+  assert.match(said, /This makes a copy that works: ffmpeg -i /);
+  const command = said.slice(said.indexOf("ffmpeg -i"));
+  const cwd = fs.mkdtempSync(path.join(dir, "copy-"));
+  const made = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal(made.status, 0, made.stderr);
+  return { command, copy: path.join(cwd, "good-copy.mp4") };
+}
+
+test("the copy has whole pictures of a tape's fields, and leaves those as they are that are whole in a file which says otherwise", noH264, async () => {
+  const PRORES = ["-c:v", "prores_ks", "-profile:v", "0", "-flags", "+ildct"];
+  // A bar that goes eight pixels a field, on a MiniDV tape: how many points a row of a
+  // picture stand out against the rows above and below.
+  const tape = path.join(dir, "tape.avi");
+  ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=720x576:r=50:d=2", "-f", "lavfi", "-i", "color=c=white:s=60x576:r=50:d=2", "-filter_complex", "[0:v][1:v]overlay=x='mod(400*t,660)':y=0,format=yuv420p,interlace=scan=bff:lowpass=0,setsar=16/15[v]", "-map", "[v]", "-c:v", "dvvideo", tape]);
+  const comb = (file, wide, high) => {
+    const { stdout } = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v:0", "-frames:v", "20", "-vf", "format=gray", "-f", "rawvideo", "-"], { maxBuffer: 1 << 28 });
+    let off = 0;
+    for (let k = 0; k < stdout.length; k++) {
+      const row = Math.floor(k / wide) % high;
+      if (row && row < high - 1 && Math.abs(2 * stdout[k] - stdout[k - wide] - stdout[k + wide]) > 60) off++;
+    }
+    return off / (stdout.length / wide);
+  };
+  assert.ok(comb(tape, 720, 576) > 4, `the tape has a comb: ${comb(tape, 720, 576)}`);
+  const { command, copy } = await copied(tape);
+  assert.match(command, / -vf "bwdif=/);
+  assert.ok(comb(copy, 720, 576) < 0.1, `${comb(copy, 720, 576)} points a row stand out`);
+
+  const whole = path.join(dir, "whole.mov");
+  ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25:start_scale=1.5:end_scale=0.3:end_pts=100", "-t", "2", "-vf", "setfield=tff", ...PRORES, whole]);
+  assert.match((await copied(whole)).command, / -vf "scale=/);
+});
+
+test("the copy has the sound a player gives the video, of several tracks and of channels AAC has no names for", noH264, async () => {
+  const made = (name, tracks, names) => {
+    const file = path.join(dir, name);
+    let n = 0;
+    const tones = (count) => Array.from({ length: count }, () => `0.1*sin(2*PI*${300 * ++n}*t)`).join("|");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=2", ...tracks.flatMap(([count, said]) => ["-f", "lavfi", "-i", `aevalsrc=${tones(count)}:s=48000:d=2${said}`]), "-map", "0:v", ...tracks.flatMap((_, i) => ["-map", `${i + 1}:a`]), "-c:v", "prores_ks", "-profile:v", "0", "-c:a", "pcm_s16le", "-disposition:a", "default", file]);
+    if (names) labels(file, names);
+    return file;
+  };
+  // On which sides each of `count` tones of 300 Hz and on is, in all the sound the copy has.
+  const where = (file, count) => {
+    const { stdout } = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a", "-ac", "2", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 });
+    const x = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + 8 * 48000));
+    return Array.from({ length: count }, (_, k) =>
+      [0, 1].filter((side) => {
+        let [re, im] = [0, 0];
+        for (let i = 0; i < 48000; i++) {
+          re += x[2 * i + side] * Math.cos((2 * Math.PI * 300 * (k + 1) * i) / 48000);
+          im += x[2 * i + side] * Math.sin((2 * Math.PI * 300 * (k + 1) * i) / 48000);
+        }
+        return Math.hypot(re, im) / 24000 > 0.03;
+      }),
+    );
+  };
+  // An editor's film of speech and music apart, both of which play.
+  assert.deepEqual(where((await copied(made("apart.mov", [[2, ""], [1, ""]]))).copy, 3), [[0], [1], [0, 1]]);
+  // The six channels of a film in the order editors write them, the bass last and left out,
+  // and what iMovie makes of a MiniDV tape, two of its four channels not in use. ffmpeg
+  // before 7 reads neither the order nor what is in use.
+  for (const [name, count, names, said, sides] of [
+    ["order.mov", 6, [1, 3, 2, 5, 6, 4], "FL+FC+FR+SL+SR+LFE", [[0], [0, 1], [1], [0], [1], []]],
+    ["unused.mov", 4, [1, 2, 0, 0], "FL+FR+UNSD+UNSD", [[0], [1], [], []]],
+  ]) {
+    const file = made(name, [[count, ""]], names);
+    const { copy } = await copied(file);
+    if (spawnSync("ffmpeg", ["-hide_banner", "-i", file], { encoding: "utf8" }).stderr.includes(`(${said})`)) assert.deepEqual(where(copy, count), sides, name);
+  }
 });
 
 test("the command of a copy holds a name only where a shell leaves it as it is", () => {

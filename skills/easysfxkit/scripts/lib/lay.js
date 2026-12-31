@@ -112,7 +112,7 @@ async function lay(info, track, moments, { level, keysLevel }, run) {
   if (seen.peak > most) notes.push(`The finished sound still peaks at ${seen.peak} dBTP after ${ENCODES} encodes, over the ${most} it is held to`);
   return {
     file,
-    before: track && { lufs: track.lufs, peak: track.peak, heard: track.heard },
+    before: track && { lufs: track.lufs, peak: track.peak, heard: track.heard, moved: track.moved },
     after: { lufs: seen.lufs, peak: seen.peak },
     encodes,
     notes,

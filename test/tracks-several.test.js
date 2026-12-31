@@ -21,6 +21,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { dir, film, ffmpeg, withParams } = require("./helpers");
 const { db, laid, heard } = require("./helpers-sound");
+const labels = require("./fixtures/chan");
 
 // The computer's sound, quiet and in stereo, and a voice of one channel at another
 // rate: [hertz, peak, channels, rate].
@@ -135,7 +136,7 @@ test("a voice on one side alone is on both in the new video, as loud as it was, 
   }
   // A beep of the computer's on both sides, for a moment, is not cut off at full scale, and
   // what the run says the video had is what it had.
-  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.015)";
+  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.01)";
   const loud = run(sides("beep.mp4", `0.5*sin(2*PI*1000*t)+${beep}`, beep));
   const { L } = heard(loud.file);
   const top = (from, to) => L.subarray(Math.round(48000 * from), Math.round(48000 * to)).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
@@ -151,9 +152,10 @@ test("a voice on one side alone is on both in the new video, as loud as it was, 
 test("of two sound tracks the one on one side alone is on both, beside the other as it is, and its loudness is told as the video has it", () => {
   const video = path.join(dir, "one-of-two.mp4");
   ffmpeg(["-i", bare(), ...tone(SYSTEM, 4), "-f", "lavfi", "-i", "aevalsrc=0|0.25*sin(2*PI*1000*t):s=48000:d=4", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", ...flags([true, true]), video]);
-  const { file, notes } = run(video, { "sound-tracks": "1,2" });
+  const { file, notes, report } = run(video, { "sound-tracks": "1,2" });
   both(file);
   assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(notes[0])[1]) + 15) < 0.6, notes[0]);
+  assert.ok(Math.abs(report.before.lufs + 15) < 0.6, `${report.before.lufs} LUFS before`);
   assert.equal(notes[1], "Sound track 2 of the video is on the right side alone, as a microphone on one input of an audio interface is recorded. The new video has it on both");
 });
 
@@ -181,7 +183,44 @@ test("a sound that lacks a few packets, or has a few too many, stays beside the 
     assert.ok(Math.abs(held - loose) > 0.03, `${held}, ${loose}`);
     const at = voice(run(video).file);
     assert.ok(Math.abs(at - held) < 0.003, `the voice begins at ${at} s, not at ${held}`);
+    // So it does beside another track.
+    const more = path.join(dir, `hole-${begins}-two.mp4`);
+    ffmpeg(["-i", video, "-f", "lavfi", "-i", "aevalsrc=0.001*sin(2*PI*300*t):s=48000:d=3", "-map", "0:v", "-map", "0:a", "-map", "1:a", "-c", "copy", "-c:a:1", "aac", ...flags([true, true]), more]);
+    const beside = voice(run(more).file);
+    assert.ok(Math.abs(beside - held) < 0.003, `beside another track it begins at ${beside} s, not at ${held}`);
   }
+});
+
+test("a sound whose channels ffmpeg's converter has no place for is in the new video, each channel on its side", () => {
+  // Each channel has a tone of its own, 300 Hz and on, in PCM, and the names given it.
+  const made = (name, tracks, names) => {
+    const file = path.join(dir, name);
+    let n = 0;
+    const tones = (count) => Array.from({ length: count }, () => `0.1*sin(2*PI*${300 * ++n}*t)`).join("|");
+    ffmpeg(["-i", bare(), ...tracks.flatMap(([count, said]) => ["-f", "lavfi", "-i", `aevalsrc=${tones(count)}:s=48000:d=4${said}`]), "-map", "0:v", ...tracks.flatMap((_, i) => ["-map", `${i + 1}:a`]), "-c:v", "copy", "-c:a", "pcm_s16le", ...flags(tracks.map(() => true)), file]);
+    if (names) labels(file, names);
+    return file;
+  };
+  // On which sides each of `count` tones is.
+  const where = (file, count) => Array.from({ length: count }, (_, n) => ["L", "R"].filter((side) => level(file, [300 * (n + 1)], 0.3, 3.5, side) > 0.05));
+  // What iMovie makes of a MiniDV tape: a left and a right channel and two not in use, which
+  // ffmpeg before 7 takes for four in use.
+  const tape = made("tape.mov", [[4, ""]], [1, 2, 0, 0]);
+  const { stdout } = programs.spawnSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=channel_layout", "-of", "csv=p=0", tape], { encoding: "utf8" });
+  if (/UNSD/.test(stdout)) {
+    const { file, report } = run(tape);
+    assert.deepEqual(where(file, 4), [[0], [1], [], []].map((sides) => sides.map((n) => "LR"[n])));
+    assert.deepEqual(report.notes.filter((note) => /channels|side/.test(note)), []);
+  }
+  // Two behind and nothing before them.
+  assert.deepEqual(where(run(made("behind.mov", [[2, ":c=BL+BR"]])).file, 2), [["L"], ["R"]]);
+  // The left and the right channel as a track each, as an editing program writes them, each
+  // told as loud as it is there, and one alone on both sides.
+  const pair = made("pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]);
+  const { file, notes } = run(pair);
+  assert.deepEqual(where(file, 2), [["L"], ["R"]]);
+  for (const [, told] of notes[0].matchAll(/\(mono, (\S+) LUFS\)/g)) assert.ok(Math.abs(Number(told) + 23.3) < 0.8, notes[0]);
+  assert.deepEqual(where(run(pair, { "sound-tracks": 2 }).file, 2), [[], ["L", "R"]]);
 });
 
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {

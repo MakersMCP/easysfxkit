@@ -18,7 +18,8 @@ const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
 const { headOf, packetsOf } = require("./packets");
 const { ofFile } = require("./given");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, aacTakes, asOne, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
+const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole, madeWhole } = require("./fields");
 const { ArgumentError } = require("./errors");
 
 // The lengths a run takes, in seconds, and the most pictures it reads: that long
@@ -48,12 +49,14 @@ const STREAMED = new Set(["mpegts", "mpeg"]);
 // pictures of its own, and none larger than a run takes, as a file can turn to
 // larger ones on its way. A coder may add a part of a block at each edge.
 const DECODE = ["-threads", "2", "-max_pixels", String(Math.round(PICTURE_MOST * 1.05))];
-// `hidden` are those of the pictures that an edit list hides.
-function sized(file, { dimensions = "" }, pictures, hidden, rate) {
+// `hidden` are those of the pictures that an edit list hides, and `copy` gives the
+// command of a copy (copyOf()).
+async function sized(file, { dimensions = "" }, pictures, hidden, rate, copy) {
   const [width, height] = dimensions.split("x").map(Number);
-  const smaller = `This makes a copy that works: ${goodCopy(file, `scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2${rate > 61 ? ",fps=60" : ""}`)}`;
+  if (!(width * height > PICTURE_MOST || width * height * pictures > PIXELS_MOST)) return;
+  const smaller = `This makes a copy that works: ${await copy({ size: `scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2${rate > 61 ? ",fps=60" : ""}`, fields: false })}`;
   if (width * height > PICTURE_MOST) throw new ArgumentError(`The picture of ${quoted(path.basename(file))} is ${width} by ${height}, and easysfxkit takes one of 6144 by 3456 at most, or as many pixels in another form. ${smaller}`);
-  if (width * height * pictures > PIXELS_MOST) throw new ArgumentError(`${quoted(path.basename(file))} has ${pictures.toLocaleString("en-US")} pictures of ${width} by ${height}${hidden ? `, ${hidden.toLocaleString("en-US")} of them hidden by its edit list and decoded all the same` : ""}, and easysfxkit takes as many pixels as ten minutes of 3840 by 2160 at 30 a second have, which is ${Math.floor(PIXELS_MOST / (width * height)).toLocaleString("en-US")} pictures of this size: give a shorter cut or a smaller copy. ${smaller}`);
+  throw new ArgumentError(`${quoted(path.basename(file))} has ${pictures.toLocaleString("en-US")} pictures of ${width} by ${height}${hidden ? `, ${hidden.toLocaleString("en-US")} of them hidden by its edit list and decoded all the same` : ""}, and easysfxkit takes as many pixels as ten minutes of 3840 by 2160 at 30 a second have, which is ${Math.floor(PIXELS_MOST / (width * height)).toLocaleString("en-US")} pictures of this size: give a shorter cut or a smaller copy. ${smaller}`);
 }
 
 const num = (x, digits) => String(Number(x.toFixed(digits)));
@@ -94,7 +97,7 @@ async function beside(input) {
   };
   const all = await heads("0:V", "0:a?", "0:s?").catch(failed);
   const codecs = (kind) => all.filter((stream) => stream.media_type === kind).map((stream) => stream.codec_id);
-  if (all) return { sounds: codecs("audio"), subtitles: codecs("subtitle"), more: codecs("video").length > 1 };
+  if (all) return { sounds: codecs("audio"), layouts: all.filter((stream) => stream.media_type === "audio").map((stream) => stream.channel_layout_name || ""), subtitles: codecs("subtitle"), more: codecs("video").length > 1 };
   const each = async (kind) => {
     const found = [];
     while (found.length < STREAMS_MOST) {
@@ -109,7 +112,7 @@ async function beside(input) {
     }
     return found;
   };
-  return { sounds: await each("a"), subtitles: await each("s"), more: (await each("V")).length > 1 };
+  return { sounds: await each("a"), layouts: [], subtitles: await each("s"), more: (await each("V")).length > 1 };
 }
 
 // Whether any track of sound holds something. A file can mark none of a sound's
@@ -231,14 +234,49 @@ function unread(file, said, layout) {
 // shell would act on what such a name can hold. On Windows a path is written
 // with /, which every shell there takes, and may start with a drive and hold
 // the ~ of a short name. The AAC coder is named, as the one ffmpeg 9.1 takes by itself
-// can stand still for good.
+// can stand still for good. `whole` are filters before that of its `size`, and `sound`
+// options that say which sound it takes (copyOf()).
 const EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-function goodCopy(file, size = EVEN) {
+function goodCopy(file, { size = EVEN, whole = "", sound = "" } = {}) {
   const windows = process.platform === "win32";
   const named = windows ? file.replaceAll("\\", "/") : file;
   const plain = (windows ? /^(?:[A-Za-z]:)?[A-Za-z0-9_./][A-Za-z0-9_./~-]*$/ : /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/).test(named);
   const name = plain ? named : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
-  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name} -vf "${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
+  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name}${sound} -vf "${whole}${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
+}
+
+// The same with what such a copy of this video would lose, for good, or fail on. Where each
+// frame holds two fields, as a camcorder's do, an H.264 that says nothing of them would show
+// the lines of both (fields.js). And ffmpeg takes one of several sound tracks by itself, and
+// into AAC none whose channels have names it does not know, as those of a MiniDV tape or of
+// a film's 5.1 can: what the run would hear goes in as the one sound it makes (tracks.js),
+// as far as the picture, which `ends` that many seconds in. A look that fails adds nothing.
+async function copyOf(file, input, { codec, format, asked, ends, size, fields = true }) {
+  const look = (wanted) =>
+    wanted.catch((err) => {
+      if (err.unstarted || err.stopped) throw err;
+      return "";
+    });
+  return goodCopy(file, { size, whole: fields ? await look(wholeFrames(input, codec)) : "", sound: await look(soundOf(file, input, { format, asked, ends })) });
+}
+
+async function wholeFrames(input, codec) {
+  if (fieldsNamed({ codec }) === false) return "";
+  const read = (level, how) => run(["-loglevel", level, "-nostats", ...DECODE, "-noautorotate", ...input, "-map", "0:V:0", ...how]);
+  const { chunks } = await read("error", FIRST);
+  if (!firstHasTwo(Buffer.concat(chunks).toString("utf8"))) return "";
+  const { said } = await read("info", LOOK);
+  const [, turn = 0] = /displaymatrix: rotation of (-?[\d.]+) degrees/.exec(said) || [];
+  return framesWhole(said) ? "" : `${madeWhole(-turn)},`;
+}
+
+async function soundOf(file, input, { format, asked, ends }) {
+  const { sounds, layouts } = await beside(input);
+  const tracks = [];
+  for (let n = 0; n < sounds.length; n++) tracks.push(n < TRACKS_MOST ? await channelsOf(input, n) : null);
+  const heard = hearing(file, format, tracks, asked).hears.map(({ track, channels }) => ({ index: `a:${track - 1}`, channels, layout: layouts[track - 1] }));
+  if (heard.length > 1 || !heard.every(aacTakes)) return ` -filter_complex "${asOne(heard, { seconds: ends, out: "sound" })}" -map 0:V:0 -map "[sound]"`;
+  return heard.length < sounds.length ? ["V:0", ...heard.map(({ index }) => index)].map((map) => ` -map 0:${map}`).join("") : "";
 }
 
 // The container the result goes into. A picture a browser records, VP8, VP9
@@ -261,7 +299,8 @@ function turned(mp4) {
 // Refuses where the container does not hold the picture as it is. Gives whether the
 // file says itself how the picture is turned, which ffmpeg copies along, as it does not
 // what the picture's frames say of it. Those of a kind that goes into a WebM say nothing.
-async function holds(file, input, container) {
+// `copy` gives the command of a copy (copyOf()).
+async function holds(file, input, container, copy) {
   try {
     const { chunks } = await run(["-v", "error", ...input, "-map", "0:V:0", "-c", "copy", "-frames:v", "1", ...HOLDS[container], "pipe:1"]);
     return container !== "mp4" || turned(Buffer.concat(chunks));
@@ -269,7 +308,7 @@ async function holds(file, input, container) {
     if (err.stopped || err.unstarted) throw err;
     const own = ownLines(err.said, where(file));
     const tag = /^\[[^\]\n]+\] Could not find tag for codec (\w+)/m.exec(own);
-    if (tag) throw new Error(`The picture of ${quoted(path.basename(file))} is ${tag[1]}, which neither an MP4 nor a WebM holds without coding it again. This makes a copy that works: ${goodCopy(file)}`);
+    if (tag) throw new Error(`The picture of ${quoted(path.basename(file))} is ${tag[1]}, which neither an MP4 nor a WebM holds without coding it again. This makes a copy that works: ${await copy()}`);
     // A picture of no size, which no MP4 takes: ffmpeg 8 and 9 read its
     // packets, and fail here.
     if (SIZELESS.test(own)) throw noSize(file);
@@ -280,12 +319,12 @@ async function holds(file, input, container) {
 
 // Refuses where this ffmpeg cannot write Opus, the sound a WebM takes: asked
 // before any work, by coding a tenth of a second of silence.
-async function opusReady(file) {
+async function opusReady(file, copy) {
   try {
     await run(["-v", "error", ...RAW, "-c:a", "libopus", "-f", "webm", "pipe:1"], new Float32Array(2 * RATE * 0.1));
   } catch (err) {
     if (err.stopped || err.unstarted) throw err;
-    throw new Error(`${quoted(path.basename(file))} comes back as a WebM, whose sound is Opus, and this ffmpeg has no Opus encoder (libopus). This makes an MP4 copy that works: ${goodCopy(file)}`);
+    throw new Error(`${quoted(path.basename(file))} comes back as a WebM, whose sound is Opus, and this ffmpeg has no Opus encoder (libopus). This makes an MP4 copy that works: ${await copy()}`);
   }
 }
 
@@ -467,7 +506,9 @@ async function probe(file, { sound = true, asked = null } = {}) {
   // A file cut short can list a picture with no frame of it, and with no
   // size, which ffmpeg 4.4 fails on before this.
   if (!frames) throw picture && picture.dimensions === "0x0" ? noSize(file) : noFrames(file);
-  sized(file, picture, frames + read.hidden, read.hidden, frames / seconds);
+  // A file made to be sent as it is read starts its clock anywhere.
+  const copy = (how) => copyOf(file, input, { codec: picture.codec_id, format, asked, ends: (STREAMED.has(format) ? 0 : Math.max(0, start)) + seconds, ...how });
+  await sized(file, picture, frames + read.hidden, read.hidden, frames / seconds, copy);
   // The rate holds steady when every gap is a whole number of steps, give
   // or take a tick of the timebase or a millisecond (a 29.97 fps video in a
   // millisecond timebase steps 33 and 34, and keeps those steps when it is
@@ -485,8 +526,8 @@ async function probe(file, { sound = true, asked = null } = {}) {
 
   const container = containerOf(picture.codec_id, format);
   // How ffmpeg is told to leave out a turn that the file does not name (noTurn()).
-  const turn = (await holds(file, input, container)) ? [] : await noTurn();
-  if (sound && container === "webm") await opusReady(file);
+  const turn = (await holds(file, input, container, copy)) ? [] : await noTurn();
+  if (sound && container === "webm") await opusReady(file, copy);
   const [{ sounds, subtitles, more }, comment, size] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input, turn)]).catch((err) => {
     throw err.stopped || err.unstarted || err.message.startsWith("Cannot read") ? err : new Error(`Cannot read ${file}: ${err.message}`);
   });
