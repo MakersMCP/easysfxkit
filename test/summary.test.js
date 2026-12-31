@@ -114,8 +114,8 @@ test("the loudness is said as it was heard: no sound, silence, a noise, a quiet 
   const hot = await said({ lufs: -6.4, peak: 10.2, heard: "sound" }, { lufs: -6.4, peak: 2.2 });
   assert.deepEqual(hot.slice(0, 2), ["Before: -6.4 LUFS, true peak 10.2 dBTP.", "After: -6.4 LUFS, true peak 2.2 dBTP."]);
   assert.match(hot[2], /over -1 dBTP by itself and stays as it is/);
-  // One that was on one side alone does not stay as it was.
-  assert.match((await said({ lufs: -6.4, peak: 10.2, heard: "sound", moved: true }, { lufs: -6.4, peak: 2.2 }))[2], /over -1 dBTP by itself, so the new video is over it too/);
+  // One the kit put on both sides, or turned down, is not over it by itself.
+  assert.deepEqual(await said({ lufs: 0.3, peak: 2.9, heard: "sound", moved: true }, { lufs: -3.6, peak: -0.8 }), ["Before: 0.3 LUFS, true peak 2.9 dBTP.", "After: -3.6 LUFS, true peak -0.8 dBTP."]);
   assert.equal((await said({ lufs: -16, peak: -1, heard: "sound" })).length, 2);
 });
 

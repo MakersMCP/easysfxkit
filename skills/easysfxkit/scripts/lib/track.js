@@ -11,7 +11,7 @@ const { RATE, decode, toldOf, handed, measure, opening, run: ffmpeg } = require(
 const { Ear, floatsOf } = require("./levels");
 const { samplesOf } = require("./mix");
 const { CEILING } = require("./lay");
-const { inWords, tracksWords, TO_METER, Sides, sideOf, sideWords, wideOf, ownSide } = require("./tracks");
+const { inWords, tracksWords, TO_METER, Sides, sideOf, sideWords, wideOf, ownSide, lopsided } = require("./tracks");
 
 // How far past the picture an old sound is kept, in seconds.
 const TAIL = 60;
@@ -40,7 +40,7 @@ async function soundStart(file, { track }) {
 // several as the one sound they make, `lasts` seconds of it.
 const reading = (info, tracks, lasts, gain = 0) => {
   const [{ track, channels, side }] = tracks;
-  return { from: info.start, most: lasts, ...(tracks.length > 1 ? { several: tracks.map((one) => ({ stream: one.track - 1, channels: one.channels, side: one.side })), gain } : { stream: track - 1, mono: channels === 1, side }) };
+  return { from: info.start, most: lasts, ...(tracks.length > 1 ? { several: tracks.map((one) => ({ stream: one.track - 1, channels: one.channels, side: one.side, both: one.both })), gain } : { stream: track - 1, mono: channels === 1, side }) };
 };
 
 // Each of several sound tracks by itself, with how loud it is, -Infinity where
@@ -91,7 +91,9 @@ async function readTrack(info, run) {
   const all = hears.length > 1 ? await weighed({ ...info, hears }, most) : hears;
   const holding = all.filter(({ pairs }) => pairs !== 0);
   const loudest = holding.filter(({ lufs }) => lufs !== -Infinity);
-  let tracks = [loudest, holding, all.slice(0, 1)].find((some) => some.length);
+  const some = [loudest, holding, all.slice(0, 1)].find((these) => these.length);
+  const pair = lopsided(some, some.map(({ lufs }) => lufs));
+  let tracks = some.map((one) => ({ ...one, both: pair.includes(one) }));
   const lasts = tracks.length > 1 ? Math.max(...tracks.map(({ pairs }) => pairs)) / RATE : most;
 
   let ear;
@@ -124,14 +126,15 @@ async function readTrack(info, run) {
     return ear.pairs ? measure(samplesOf([file], ear.pairs)) : { integrated: -Infinity, truePeak: -Infinity };
   };
   // What the video had before is said of it as it was, so the sound is read again where a
-  // track of it is on one side alone, now with that one on both. Of the only one this
-  // reading tells it.
+  // track of it is on one side alone, now with that one on both, or the one of a left and a
+  // right track beside which the other holds next to nothing. Of the only one this reading
+  // tells it.
   let to = tracks;
-  tracks = to.map((one) => ({ ...one, side: null }));
+  tracks = to.map((one) => ({ ...one, side: null, both: false }));
   let { integrated, truePeak } = await take(0);
   const had = { lufs: integrated, peak: truePeak };
   if (to.length === 1 && to[0].wide === 2 && !to[0].side) to = [{ ...to[0], side: sideOf(sides.levels()) }];
-  const moved = to.some(({ side }) => side);
+  const moved = to.some(({ side, both }) => side || both);
   if (moved) {
     tracks = to;
     fs.unlinkSync(file);
@@ -160,7 +163,7 @@ async function readTrack(info, run) {
   // hears the video knows, so the run says what it took it for.
   if (own.steady) notes.push(`The video's own sound, ${loud} LUFS, is as steady as the noise of a room, so the effects are set nearly as over silence and may be louder than it: if it is music or a voice, a lower level brings them under it`);
   else if (own.heard === "quiet") notes.push(`The video's own sound is very quiet, ${loud} LUFS, and the effects are set by it, so they are quiet too: level turns them up`);
-  return { ...(moved ? had : { lufs: integrated, peak: truePeak }), moved, heard: own.heard, notes, file, pairs, own };
+  return { ...had, moved: moved || over > 0, heard: own.heard, notes, file, pairs, own };
 }
 
 // What a run says of which of the video's sound tracks the new one has: whether it was

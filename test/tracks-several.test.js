@@ -217,10 +217,17 @@ test("a sound whose channels ffmpeg's converter has no place for is in the new v
   // The left and the right channel as a track each, as an editing program writes them, each
   // told as loud as it is there, and one alone on both sides.
   const pair = made("pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]);
-  const { file, notes } = run(pair);
+  const { file, notes, report } = run(pair);
   assert.deepEqual(where(file, 2), [["L"], ["R"]]);
   for (const [, told] of notes[0].matchAll(/\(mono, (\S+) LUFS\)/g)) assert.ok(Math.abs(Number(told) + 23.3) < 0.8, notes[0]);
   assert.deepEqual(where(run(pair, { "sound-tracks": 2 }).file, 2), [[], ["L", "R"]]);
+  // One microphone on a recorder with two inputs: its voice on the left one, on the right next to nothing.
+  const hiss = path.join(dir, "pair-hiss.mov");
+  ffmpeg(["-i", pair, "-map", "0", "-c:v", "copy", "-c:a", "pcm_s16le", "-filter:a:1", "volume=-34dB", ...flags([true, true]), hiss]);
+  const both = run(hiss);
+  assert.deepEqual(where(both.file, 2), [["L", "R"], []]);
+  assert.match(both.notes[0], /1 \(mono, -23\.\d LUFS\) and 2 \(mono, -5\d\.\d LUFS\)/);
+  assert.ok(Math.abs(both.report.before.lufs - report.before.lufs + 3) < 0.4, `${both.report.before.lufs}, of the one side it was on, against ${report.before.lufs}`);
 });
 
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {
@@ -335,7 +342,8 @@ test("two loud tracks that go over the ceiling together are both turned down as 
   const { file, notes, report } = run(loud);
   const [low, high] = [[300, 0.8], [1000, 0.8]].map(([hz, peak]) => db(level(file, [hz]) / peak));
   assert.ok(Math.abs(low - high) < 0.1 && low < -4.5 && low > -6, `${low.toFixed(2)} and ${high.toFixed(2)} dB`);
-  assert.ok(report.before.peak <= -0.9 && report.after.peak <= -0.5, JSON.stringify(report.after));
+  // What the video had before is said as it was: 0.8 and 0.8 together.
+  assert.ok(Math.abs(report.before.peak - 4.1) < 0.3 && report.after.peak <= -0.5, JSON.stringify([report.before, report.after]));
   assert.match(notes[1], /^The sound tracks peak at \d\.\d dBTP together, so the new video has them \d\.\d dB quieter$/);
 });
 

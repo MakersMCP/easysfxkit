@@ -368,7 +368,8 @@ function levels({ laid }) {
   else if (before.heard === "silence") said.push(`The sound the video had is silent. With the effects it is at ${lufs(after.lufs)}, its true peak at ${peak(after.peak)}`);
   else {
     said.push(`Before: ${lufs(before.lufs)}, true peak ${peak(before.peak)}${HEARD[before.heard] ? `; ${HEARD[before.heard]}` : ""}`, `After: ${lufs(after.lufs)}, true peak ${peak(after.peak)}`);
-    if (before.peak > -1 && after.peak > -1) said.push(`The sound the video had is over -1 dBTP by itself${before.moved ? "" : " and stays as it is"}, so the new video is over it too`);
+    // One the kit put on both sides or turned down is under it by that (track.js).
+    if (!before.moved && before.peak > -1 && after.peak > -1) said.push("The sound the video had is over -1 dBTP by itself and stays as it is, so the new video is over it too");
   }
   return said;
 }

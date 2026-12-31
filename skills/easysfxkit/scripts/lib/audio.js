@@ -870,7 +870,7 @@ function toldOf(file, stream) {
 // With `each` the samples go to it as they come, as Buffers of whole pairs of
 // floats, and the number of pairs is what comes back; without it the floats
 // themselves do, all of them held.
-// Of `several` streams, each { stream, channels, side }, the one sound they make comes
+// Of `several` streams, each { stream, channels, side, both }, the one sound they make comes
 // back, `most` seconds of it (asOne() in tracks.js), `gain` dB louder.
 // Refused when it cannot be read, or is cut short or damaged: an MP4 or a MOV
 // whose index stops part way by its own boxes, as ffmpeg may read part of one
@@ -880,7 +880,7 @@ const PAIR = 8;
 async function decode(file, { from = 0, most, stream = 0, mono = false, own = null, side = null, several = null, gain = 0, each = null }) {
   const its = several ? {} : await toldOf(file, stream);
   const filters = [...(placed(its) ? [placed(its)] : []), `atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0${filling(its)}`, ...(own ? [onTwoSides({ channels: 1, own })] : mono ? ["pan=stereo|c0=c0|c1=c0"] : side ? [onBoth(side), HELD] : [])];
-  const one = several ? ["-filter_complex", `${asOne(await Promise.all(several.map(async (track) => ({ index: `a:${track.stream}`, channels: track.channels, side: track.side, ...(await toldOf(file, track.stream)) }))), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
+  const one = several ? ["-filter_complex", `${asOne(await Promise.all(several.map(async (track) => ({ index: `a:${track.stream}`, channels: track.channels, side: track.side, both: track.both, ...(await toldOf(file, track.stream)) }))), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
   const at = where(file);
   const { input } = opening(file);
   const layout = boxes(at);

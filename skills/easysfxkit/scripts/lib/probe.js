@@ -18,8 +18,8 @@ const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
 const { headOf, packetsOf } = require("./packets");
 const { ofFile } = require("./given");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, aacTakes, asOne, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
-const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole, madeWhole } = require("./fields");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, aacKeeps, asOne, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
+const { FIRST, fieldsFound, madeWhole } = require("./fields");
 const { ArgumentError } = require("./errors");
 
 // The lengths a run takes, in seconds, and the most pictures it reads: that long
@@ -234,15 +234,15 @@ function unread(file, said, layout) {
 // shell would act on what such a name can hold. On Windows a path is written
 // with /, which every shell there takes, and may start with a drive and hold
 // the ~ of a short name. The AAC coder is named, as the one ffmpeg 9.1 takes by itself
-// can stand still for good. `whole` are filters before that of its `size`, and `sound`
-// options that say which sound it takes (copyOf()).
+// can stand still for good. `whole` are filters before that of its `size`, and `sound` says
+// which sound it takes, and how many times more it reads the video for that (copyOf()).
 const EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-function goodCopy(file, { size = EVEN, whole = "", sound = "" } = {}) {
+function goodCopy(file, { size = EVEN, whole = "", sound: { again = 0, maps = "" } = {} } = {}) {
   const windows = process.platform === "win32";
   const named = windows ? file.replaceAll("\\", "/") : file;
   const plain = (windows ? /^(?:[A-Za-z]:)?[A-Za-z0-9_./][A-Za-z0-9_./~-]*$/ : /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/).test(named);
   const name = plain ? named : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
-  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name}${sound} -vf "${whole}${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
+  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg${` -i ${name}`.repeat(1 + again)}${maps} -vf "${whole}${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
 }
 
 // The same with what such a copy of this video would lose, for good, or fail on. Where each
@@ -255,19 +255,25 @@ async function copyOf(file, input, { codec, format, asked, ends, size, fields = 
   const look = (wanted) =>
     wanted.catch((err) => {
       if (err.unstarted || err.stopped) throw err;
-      return "";
     });
   return goodCopy(file, { size, whole: fields ? await look(wholeFrames(input, codec)) : "", sound: await look(soundOf(file, input, { format, asked, ends })) });
 }
 
 async function wholeFrames(input, codec) {
-  if (fieldsNamed({ codec }) === false) return "";
-  const read = (level, how) => run(["-loglevel", level, "-nostats", ...DECODE, "-noautorotate", ...input, "-map", "0:V:0", ...how]);
-  const { chunks } = await read("error", FIRST);
-  if (!firstHasTwo(Buffer.concat(chunks).toString("utf8"))) return "";
-  const { said } = await read("info", LOOK);
-  const [, turn = 0] = /displaymatrix: rotation of (-?[\d.]+) degrees/.exec(said) || [];
-  return framesWhole(said) ? "" : `${madeWhole(-turn)},`;
+  const look = async (how) => {
+    const { chunks, said } = await run(["-loglevel", "info", "-nostats", ...DECODE, "-noautorotate", ...input, "-map", "0:V:0", ...how]);
+    return `${Buffer.concat(chunks)}\n${said}`;
+  };
+  // The first look tells what the file says of its picture too: "top first", "bottom coded
+  // first (swapped)" or "progressive", and "displaymatrix: rotation of …", "Display Matrix: …"
+  // from ffmpeg 9 on.
+  const first = await look(FIRST);
+  const [, stream = ""] = /^ *Stream #(\d+:\d+) -> /m.exec(first) || [];
+  const [line = ""] = first.split("\n").filter((one) => one.trim().startsWith(`Stream #${stream}`) && one.includes(" Video: "));
+  const [, order = ""] = /[(,] ?(top|bottom|progressive)(?: coded)?(?: first)?\b/.exec(line) || [];
+  const found = await fieldsFound({ codec, fieldOrder: { top: "tt", bottom: "bb", progressive: "progressive" }[order] }, (how) => (how === FIRST ? first : look(how)));
+  const [, turn = 0] = /display ?matrix: rotation of (-?[\d.]+) degrees/i.exec(first) || [];
+  return found ? `${madeWhole(-turn, found)},` : "";
 }
 
 async function soundOf(file, input, { format, asked, ends }) {
@@ -275,8 +281,10 @@ async function soundOf(file, input, { format, asked, ends }) {
   const tracks = [];
   for (let n = 0; n < sounds.length; n++) tracks.push(n < TRACKS_MOST ? await channelsOf(input, n) : null);
   const heard = hearing(file, format, tracks, asked).hears.map(({ track, channels }) => ({ index: `a:${track - 1}`, channels, layout: layouts[track - 1] }));
-  if (heard.length > 1 || !heard.every(aacTakes)) return ` -filter_complex "${asOne(heard, { seconds: ends, out: "sound" })}" -map 0:V:0 -map "[sound]"`;
-  return heard.length < sounds.length ? ["V:0", ...heard.map(({ index }) => index)].map((map) => ` -map 0:${map}`).join("") : "";
+  // Each is read from an input of its own, the picture from the first: out of one for all,
+  // ffmpeg waits for ever where one begins later than the rest.
+  if (heard.length > 1 || !heard.every(aacKeeps)) return { again: heard.length, maps: ` -filter_complex "${asOne(heard, { seconds: ends, out: "sound", inputs: heard.map((_, n) => n + 1) })}" -map 0:V:0 -map "[sound]"` };
+  return { maps: heard.length < sounds.length ? ["V:0", ...heard.map(({ index }) => index)].map((map) => ` -map 0:${map}`).join("") : "" };
 }
 
 // The container the result goes into. A picture a browser records, VP8, VP9
