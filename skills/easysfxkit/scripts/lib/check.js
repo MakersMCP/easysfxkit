@@ -41,11 +41,12 @@ async function picture(file, format) {
 
 // Whether the packets with this hash are the video's own. As they are, or, where
 // the video is of a kind that writes H.264 or HEVC another way, as MPEG-TS does
-// with a start code before each part and an MP4 with its length, as ffmpeg writes
-// them into an MP4, or is cut to its end: held against a copy it makes of the video's
-// picture alone.
+// with a start code before each part and an MP4 with its length, or was written by
+// Chrome, which begins each AV1 picture with two bytes ffmpeg leaves out, or is cut to
+// its end, as ffmpeg writes them: held against a copy it makes of the video's picture
+// alone.
 async function same(info, hash) {
-  return hash === info.picture || (info.container === "mp4" && hash === (await packetsOf(["-v", "error", "-f", "mov", "-i", "pipe:0", "-map", "0:V:0", "-c", "copy"], copyOf(info))).hash);
+  return hash === info.picture || hash === (await packetsOf(["-v", "error", "-f", SOUND[info.container].format, "-i", "pipe:0", "-map", "0:V:0", "-c", "copy"], copyOf(info))).hash;
 }
 
 // A sound is looked for this far to each side of its place, and may be off by

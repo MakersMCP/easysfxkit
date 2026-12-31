@@ -27,6 +27,32 @@ const copied = (name, more = [], from = film("h264.mp4", { codec: H264, sound: T
   ffmpeg(["-i", from, "-c", "copy", ...more, file]);
   return file;
 };
+// A silent WebM of AV1 as Chrome writes one: each picture begins with a temporal
+// delimiter, the two bytes 12 00, which ffmpeg leaves out of those it writes. An id and
+// a size say by their first bit how many bytes they take; its index, which the longer
+// blocks would put wrong, goes.
+const chromes = (name, from) => {
+  const bytes = fs.readFileSync(from);
+  const sized = (n) => Buffer.from([1, ...Array.from({ length: 7 }, (_, i) => Math.floor(n / 256 ** (6 - i)) % 256)]);
+  const longer = (at, end) => {
+    const parts = [];
+    while (at < end) {
+      const id = bytes.toString("hex", at, (at += Math.clz32(bytes[at]) - 23));
+      const long = Math.clz32(bytes[at]) - 23;
+      let size = bytes[at] & (0xff >> long);
+      for (let i = 1; i < long; i++) size = size * 256 + bytes[at + i];
+      at += long;
+      const to = Math.min(end, at + size);
+      const holds = ["18538067", "1f43b675", "a0"].includes(id) ? longer(at, to) : ["a3", "a1"].includes(id) ? Buffer.concat([bytes.subarray(at, at + 4), Buffer.from([0x12, 0]), bytes.subarray(at + 4, to)]) : bytes.subarray(at, to);
+      if (!["1c53bb6b", "114d9b74", "ec"].includes(id)) parts.push(Buffer.from(id, "hex"), sized(holds.length), holds);
+      at = to;
+    }
+    return Buffer.concat(parts);
+  };
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, longer(0, bytes.length));
+  return file;
+};
 const inOrder = () => film("in-order.mp4", { codec: [...H264, "-bf", "0"], sound: TONE });
 // The kind as README.md names it, the encoder it needs, and the file.
 const KINDS = [
@@ -36,6 +62,7 @@ const KINDS = [
   ["MOV", "libx264", () => copied("a.mov")],
   ["3GP", "libx264", () => copied("a.3gp")],
   ["WebM", "libvpx", () => film("a.webm", { codec: VP8 })],
+  ["WebM", "libaom-av1", () => chromes("chrome.webm", film("av1.webm", { codec: ["-c:v", "libaom-av1", "-cpu-used", "8", "-b:v", "200k", "-pix_fmt", "yuv420p"] }))],
   ["Matroska", "libx264", () => copied("a.mkv")],
   ["Matroska", "libx265", () => film("hevc.mkv", { codec: H265 })],
   ["IVF", "libvpx", () => copied("a.ivf", [], film("a.webm", { codec: VP8 }))],

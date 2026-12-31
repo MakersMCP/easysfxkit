@@ -521,10 +521,10 @@ async function probe(file, { sound = true, asked = null } = {}) {
     last = final.at + (lastStands(its, stated(file, statedEnd)) / unit || step);
   }
   // A recorder that says nothing of its rate gives the last one no time to stand, or a
-  // thousandth of a second, and no player shows such a one: it gets a step, a tenth of a
-  // second at most.
+  // thousandth of a second, and no player shows such a one: it gets a step, and where the
+  // file says a thousandth, a tenth of a second at most.
   const brief = format !== "mov" && packets.length > 1 && !(final.duration * unit > 0.0015) && step * unit > 0.0015;
-  if (brief) last = final.at + Math.min(step, 0.1 / unit);
+  if (brief) last = final.at + (final.duration > 0 ? Math.min(step, 0.1 / unit) : step);
   // Where the picture starts on the video's timeline, and how long it is
   // from its first frame.
   const start = Number.isFinite(first) ? first * unit : 0;

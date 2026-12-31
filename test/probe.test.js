@@ -130,9 +130,9 @@ test("a browser's WebM goes back into a WebM, and VP8 in another container too",
 // over, in `says` seconds. What ffmpeg alone adds, its name and a length of the
 // picture's own track, is taken out. The pictures start `from` seconds in, at times by
 // `at`, N their number.
-function recorded(name, { codec, says, sound = null, from = 0, at = "N*1000/12" }) {
+function recorded(name, { codec, says, sound = null, from = 0, at = "N*1000/12", lasts = 4 }) {
   const vfr = VFR.map((arg) => (arg === "vfr" ? "passthrough" : arg)).map((arg, i, all) => (all[0] === "-vsync" && i ? "0" : arg));
-  const file = film(name, { seconds: 4 + from, rate: 30, codec, sound, audio: ["-c:a", "libopus"], more: ["-vf", `trim=end_frame=47,settb=1/1000,setpts='${1000 * from}+${at}'`, ...vfr, "-enc_time_base:v", "1:1000"] });
+  const file = film(name, { seconds: lasts + from, rate: 30, codec, sound, audio: ["-c:a", "libopus"], more: ["-vf", `trim=end_frame=47,settb=1/1000,setpts='${1000 * from}+${at}'`, ...vfr, "-enc_time_base:v", "1:1000"] });
   const bytes = fs.readFileSync(file);
   const length = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
   assert.ok(length > 0 && length < 4000, "it says how long it is near its start");
@@ -277,6 +277,21 @@ test("the copy a note gives keeps the pictures of a recording whose frames come 
   assert.ok(alike.length >= 47 && alike.every((level) => level > 30), alike.join(" "));
   const info = await probe(path.join(out, "video-copy.mp4"));
   assert.ok(Math.abs(info.seconds - 6) < 0.1, String(info.seconds));
+});
+
+test("the copy a note gives of a recording at uneven times has all of its sound, where that runs on past the last picture", noH264, async () => {
+  // 47 pictures, the last at 3.2 s, and a sound to 4 s.
+  const file = recorded("uneven-on.mkv", { codec: ["-c:v", "mpeg4", "-q:v", "4"], says: 4, sound: "sine=f=330:d=4", at: "N*70+10*mod(N,3)+7*mod(N,5)" });
+  const run = withParams({ video: file, add: ["1 pop"], out: "uneven-on", json: true });
+  assert.equal(run.status, 0, run.stderr);
+  const out = path.join(dir, "uneven-on");
+  const [note] = JSON.parse(run.stdout).notes.filter((one) => /'s picture is /.test(one));
+  const words = COMMAND.exec(note)[1].match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
+  assert.ok(Math.abs(Number(words[words.indexOf("-t") + 1]) - 4) < 0.03, note);
+  const copy = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
+  assert.equal(copy.status, 0, copy.stderr);
+  const long = (name) => spawnSync(FFMPEG, ["-v", "error", "-i", path.join(out, name), "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], { maxBuffer: 1 << 24 }).stdout.length / 96000;
+  assert.ok(long("video.mp4") > 3.95 && Math.abs(long("video-copy.mp4") - long("video.mp4")) < 0.05, `${long("video.mp4")} ${long("video-copy.mp4")}`);
 });
 
 test("a silent recording runs to the length a web app wrote into it, and its last picture stands to there, also under a sound at its end", noVp8, async () => {
@@ -492,18 +507,19 @@ test("an AVI that stores its pictures in another order than they are shown in is
 
 test("a last picture that stands for no time at all in the file, as a recorder leaves it that says nothing of its rate, stands for a step and is shown in video.mp4", noH264, async () => {
   const can = /^ +-duration /m.test(spawnSync(FFMPEG, ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout);
-  for (const bf of ["0", "2"]) {
-    const file = recorded(`brief-${bf}.mkv`, { codec: ["-c:v", "libx264", "-bf", bf, "-pix_fmt", "yuv420p"], says: 3.4, at: "N*70+10*mod(N,3)+7*mod(N,5)" });
+  // The last one stands for a step, also where that is a quarter of a second.
+  for (const [name, bf, at, least, most] of [["brief-0", "0", "N*70+10*mod(N,3)+7*mod(N,5)", 0.05, 0.1], ["brief-2", "2", "N*70+10*mod(N,3)+7*mod(N,5)", 0.05, 0.1], ["slides", "0", "N*250+11*mod(N*N,7)", 0.249, 0.251]]) {
+    const file = recorded(`${name}.mkv`, { codec: ["-c:v", "libx264", "-bf", bf, "-pix_fmt", "yuv420p"], says: 3.4, at, lasts: 12 });
     const bytes = fs.readFileSync(file);
     const rate = bytes.indexOf(Buffer.from([0x23, 0xe3, 0x83, 0x84]));
     assert.ok(rate > 0, "it states its rate");
     Buffer.from([0xec, 0x86]).copy(bytes, rate);
     fs.writeFileSync(file, bytes);
     const info = await probe(file);
-    assert.ok(info.times.length === 47 && info.seconds - info.times[46] > 0.05 && info.seconds - info.times[46] <= 0.1, `${info.times[46]} to ${info.seconds}`);
-    const run = withParams({ video: file, add: ["1 pop"], out: `brief-${bf}` });
+    assert.ok(info.times.length === 47 && info.seconds - info.times[46] > least && info.seconds - info.times[46] <= most, `${name}: ${info.times[46]} to ${info.seconds}`);
+    const run = withParams({ video: file, add: ["1 pop"], out: name });
     assert.equal(run.status, 0, run.stderr);
-    const made = path.join(dir, `brief-${bf}`, "video.mp4");
+    const made = path.join(dir, name, "video.mp4");
     // ffmpeg hides none of them as it reads the film.
     const listed = spawnSync(FFMPEG, ["-v", "error", "-i", made, "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "pipe:1"], { encoding: "utf8" }).stdout.split("\n").filter((line) => /^0,/.test(line));
     assert.deepEqual([listed.length, listed.filter((line) => /F=0x[0-9a-f]*[4-7c-f]$/i.test(line))], [47, []]);
