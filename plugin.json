@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "easysfxkit",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Put clicks, keys and other small sounds on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is. Every sound is made by its own code.",
   "author": {
     "name": "Emin Budak",
