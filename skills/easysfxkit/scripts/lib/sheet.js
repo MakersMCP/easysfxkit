@@ -234,7 +234,7 @@ async function readGroup(info, numbers, list, start, take) {
   const chosen = those(numbers.map((n) => clockOf(info, n)));
   const end = endOf(info, numbers[numbers.length - 1]);
   const each = pieces(size.w * size.h * 3, take);
-  await ffmpeg([...LENIENT, ...start, ...opening(info.file).input, ...written(chosen, end, size, "rgb24", info.matrix), "pipe:1", ...timed(chosen, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
+  await ffmpeg([...LENIENT, ...info.turn, ...start, ...opening(info.file).input, ...written(chosen, end, size, "rgb24", info.matrix), "pipe:1", ...timed(chosen, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
   return cameIn(info, list);
 }
 

@@ -12,7 +12,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { RATE, RAW, run, gone, where, opening, reason, quoted } = require("./audio");
+const { RATE, RAW, run, gone, where, opening, noTurn, reason, quoted } = require("./audio");
 const { damaged, boxes, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
 const { writerOf } = require("./matroska");
 const { samplesIn, SAMPLES_MOST } = require("./samples");
@@ -249,10 +249,21 @@ const containerOf = (codec, format) => (codec === "vp8" || (format === "matroska
 // pieces of a MiB, so that no more of it is held.
 const HOLDS = { mp4: ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+delay_moov", "-frag_size", "1048576"], webm: ["-f", "webm"] };
 
-// Refuses where the container does not hold the picture as it is.
+// Whether an MP4 of ffmpeg's says of its picture, in the track's header, that it is
+// turned or mirrored to be shown.
+function turned(mp4) {
+  const at = mp4.indexOf("tkhd");
+  const matrix = at + (mp4[at + 4] === 1 ? 56 : 44);
+  return at > 0 && mp4.length >= matrix + 20 && [65536, 0, 0, 0, 65536].some((n, i) => mp4.readInt32BE(matrix + 4 * i) !== n);
+}
+
+// Refuses where the container does not hold the picture as it is. Gives whether the
+// file says itself how the picture is turned, which ffmpeg copies along, as it does not
+// what the picture's frames say of it. Those of a kind that goes into a WebM say nothing.
 async function holds(file, input, container) {
   try {
-    await run(["-v", "error", ...input, "-map", "0:V:0", "-c", "copy", "-frames:v", "1", ...HOLDS[container], "pipe:1"]);
+    const { chunks } = await run(["-v", "error", ...input, "-map", "0:V:0", "-c", "copy", "-frames:v", "1", ...HOLDS[container], "pipe:1"]);
+    return container !== "mp4" || turned(Buffer.concat(chunks));
   } catch (err) {
     if (err.stopped || err.unstarted) throw err;
     const own = ownLines(err.said, where(file));
@@ -279,8 +290,8 @@ async function opusReady(file) {
 
 // The picture's size as it is shown, turned where the file says so, and the
 // proof that its first frame can be decoded.
-async function sizeOf(file, input) {
-  const [shown] = headOf(await framecrc(["-v", "error", ...DECODE, ...input, "-map", "0:V:0", "-frames:v", "1", "-c:v", "rawvideo"]));
+async function sizeOf(file, input, turn) {
+  const [shown] = headOf(await framecrc(["-v", "error", ...DECODE, ...turn, ...input, "-map", "0:V:0", "-frames:v", "1", "-c:v", "rawvideo"]));
   const [width, height] = shown && shown.dimensions ? shown.dimensions.split("x").map(Number) : [0, 0];
   if (!width || !height) throw noFrames(file);
   return { width, height };
@@ -472,9 +483,10 @@ async function probe(file, { sound = true, asked = null } = {}) {
   const places = steps.reduce((sum, k) => sum + k, 0);
 
   const container = containerOf(picture.codec_id, format);
-  await holds(file, input, container);
+  // How ffmpeg is told to leave out a turn that the file does not name (noTurn()).
+  const turn = (await holds(file, input, container)) ? [] : await noTurn();
   if (sound && container === "webm") await opusReady(file);
-  const [{ sounds, subtitles, more }, comment, size] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input)]).catch((err) => {
+  const [{ sounds, subtitles, more }, comment, size] = await Promise.all([beside(input), commentOf(input), sizeOf(file, input, turn)]).catch((err) => {
     throw err.stopped || err.unstarted || err.message.startsWith("Cannot read") ? err : new Error(`Cannot read ${file}: ${err.message}`);
   });
   const tracks = [];
@@ -506,6 +518,7 @@ async function probe(file, { sound = true, asked = null } = {}) {
     container,
     codec: picture.codec_id,
     ...size,
+    turn,
     matrix,
     seconds: micro(stands ? whole : seconds),
     // When its last picture comes, where the file's length alone says how long that

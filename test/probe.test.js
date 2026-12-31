@@ -14,7 +14,7 @@ const { probe, taken, frameAt, frameTime, frameNumber, goodCopy, mark } = requir
 const { forgetGiven } = require(path.join(LIB, "given"));
 const { ArgumentError } = require(path.join(LIB, "errors"));
 const { gather } = require(path.join(LIB, "moments"));
-const { pictures } = require(path.join(LIB, "sheet"));
+const { pictures, readPictures } = require(path.join(LIB, "sheet"));
 const { statedEnd } = require(path.join(LIB, "tracks"));
 const { asNine } = require("./fixtures/nine");
 const { readObject, build } = require("../skills/easysfxkit/scripts/easysfxkit");
@@ -90,6 +90,29 @@ test("a video turned by its file is as wide as it is shown", async () => {
   ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=96x160:r=25:d=1", "-c:v", "mpeg4", upright]);
   const info = await probe(upright);
   assert.deepEqual([info.width, info.height], [96, 160]);
+});
+
+test("a turn that a picture's frames alone name, as those of some television recordings do, stays out of the sheets, as it does out of players", noH264, async () => {
+  const flat = path.join(dir, "says-none.mp4");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x96:r=25:d=2", "-c:v", "libx264", "-g", "10", "-bf", "0", "-pix_fmt", "yuv420p", flat]);
+  const says = path.join(dir, "frames-say.mp4");
+  ffmpeg(["-i", flat, "-c", "copy", "-bsf:v", "h264_metadata=display_orientation=insert:rotate=90", says]);
+  // Beside one whose file names it, which is shown so.
+  const named = path.join(dir, "file-says.mp4");
+  const bytes = fs.readFileSync(flat);
+  const matrix = bytes.indexOf("tkhd") + 44;
+  [0, 65536, 0, -65536, 0, 0, 96 * 65536].forEach((n, i) => bytes.writeInt32BE(n, matrix + 4 * i));
+  fs.writeFileSync(named, bytes);
+  const seen = async (file) => {
+    const info = await probe(file);
+    const read = await readPictures(info, [0, 5, 10, 25, 49], path.join(dir, `${path.basename(file)}.rgb`));
+    const each = [0, 5, 10, 25, 49].map((n) => read.get(n));
+    read.close();
+    return { size: `${info.width}x${info.height}`, each };
+  };
+  const [plain, frames, turned] = [await seen(flat), await seen(says), await seen(named)];
+  assert.deepEqual([plain.size, frames.size, turned.size], ["160x96", "160x96", "96x160"]);
+  frames.each.forEach((picture, i) => assert.ok(picture.equals(plain.each[i]), `picture ${i}`));
 });
 
 test("a browser's WebM goes back into a WebM, and VP8 in another container too", noVp8, async () => {

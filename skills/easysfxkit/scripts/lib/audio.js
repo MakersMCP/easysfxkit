@@ -371,7 +371,10 @@ async function find(limit) {
       const r = await version(file, limit);
       if (r.err && Object.hasOwn(SHORT, r.err.code)) throw unusable(`easysfxkit could not start ffmpeg: ${SHORT[r.err.code]}.`);
       if (r.late) throw unusable(`easysfxkit could not check ffmpeg, ${file}: it gave no answer in ${limit / 1000} s when asked its version, as on a machine short of memory. Run it again.`);
-      if (!r.err && r.code === 0 && /^ffmpeg version\b/m.test(r.stdout)) return file;
+      if (!r.err && r.code === 0 && /^ffmpeg version\b/m.test(r.stdout)) {
+        versions.set(file, (/^ffmpeg version (\S+)/m.exec(r.stdout) || [])[1] || "");
+        return file;
+      }
       seen = { on: r.err && PASSED.has(r.err.code) ? "passes" : "stops", words: `did not run as ffmpeg: ${r.err ? unstartable(file, r.err) : answered(r)}`, signal: r.signal };
     }
     if (seen.on === "stops") throw unusable(needs(file, seen.words), { stopped: Boolean(seen.signal) });
@@ -388,6 +391,8 @@ async function find(limit) {
 // runs with now, found once for them (see find()). A failure is not kept,
 // so a later call looks again.
 let found = null;
+// What each that was taken says its version is.
+const versions = new Map();
 
 function ready(limit = LIMIT) {
   let here = "";
@@ -407,6 +412,13 @@ function ready(limit = LIMIT) {
   });
   return file;
 }
+
+// The options, before the input, that leave out a turn which a picture's frames alone
+// name, as some television recordings' do: players show such a picture as it lies, and
+// ffmpeg from its version 6.1 on turns every frame that names one. 6.1 itself also builds
+// its filters again at each frame that begins or ceases to: with a turn of 0 given for
+// the whole picture, every frame names that.
+const noTurn = async () => ["-noautorotate", ...(/^n?6\.1\b/.test(versions.get(await ready())) ? ["-display_rotation", "0"] : [])];
 
 // Whether a call can run in a folder: a start that fails there for want of
 // the folder is no fault of ffmpeg's.
@@ -952,4 +964,4 @@ async function measureFile(file, format = "mov") {
   return summary(stderr);
 }
 
-module.exports = { BLOCK, RATE, RAW, asGiven, allAsGiven, decode, encodeWav, flowing, gone, handed, measure, measureFile, opening, quoted, ready, run, reason, unreadSound, stopChildren, where };
+module.exports = { BLOCK, RATE, RAW, asGiven, allAsGiven, decode, encodeWav, flowing, gone, handed, measure, measureFile, noTurn, opening, quoted, ready, run, reason, unreadSound, stopChildren, where };

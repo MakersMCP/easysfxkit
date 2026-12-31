@@ -165,7 +165,7 @@ async function readStretch(info, numbers, start, grey, run) {
   // each other is asked here, by their places.
   let read = 0;
   const each = sheet.pieces(size.w * size.h, (picture) => grey(picture, read++));
-  await ffmpeg([...sheet.LENIENT, ...start, ...opening(info.file).input, ...sheet.written(picked, end, size, "gray"), "pipe:1", ...sheet.timed(picked, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
+  await ffmpeg([...sheet.LENIENT, ...info.turn, ...start, ...opening(info.file).input, ...sheet.written(picked, end, size, "gray"), "pipe:1", ...sheet.timed(picked, end, path.basename(list))], null, { each, cwd: path.dirname(list) });
   const came = sheet.cameIn(info, list);
   return came.length === read ? came : [];
 }
