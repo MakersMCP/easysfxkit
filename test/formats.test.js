@@ -27,6 +27,7 @@ const copied = (name, more = [], from = film("h264.mp4", { codec: H264, sound: T
   ffmpeg(["-i", from, "-c", "copy", ...more, file]);
   return file;
 };
+const inOrder = () => film("in-order.mp4", { codec: [...H264, "-bf", "0"], sound: TONE });
 // The kind as README.md names it, the encoder it needs, and the file.
 const KINDS = [
   ["MP4", "libx264", () => copied("a.mp4")],
@@ -38,8 +39,9 @@ const KINDS = [
   ["Matroska", "libx264", () => copied("a.mkv")],
   ["Matroska", "libx265", () => film("hevc.mkv", { codec: H265 })],
   ["IVF", "libvpx", () => copied("a.ivf", [], film("a.webm", { codec: VP8 }))],
-  ["AVI", "libx264", () => copied("a.avi")],
-  ["AVI", "libx264", () => copied("codes.avi", [...START, "-tag:v", "H264", "-an"])],
+  // An AVI holds none whose pictures are stored in another order than they are shown in (probe.test.js).
+  ["AVI", "libx264", () => copied("a.avi", [], inOrder())],
+  ["AVI", "libx264", () => copied("codes.avi", [...START, "-tag:v", "H264", "-an"], inOrder())],
   ["AVI", "mpeg4", () => film("mpeg4.avi", { sound: TONE, audio: ["-c:a", "mp2"] })],
   ["FLV", "libx264", () => copied("a.flv")],
   ["MPEG-TS", "libx264", () => copied("h264.ts")],

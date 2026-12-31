@@ -20,6 +20,7 @@ const { headOf, packetsOf } = require("./packets");
 const { ofFile } = require("./given");
 const { statedSound, statedEnd, lastStands, heardOf, inWords, aacKeeps, asOne, noDecoder, MOST: TRACKS_MOST } = require("./tracks");
 const { FIRST, fieldsFound, madeWhole } = require("./fields");
+const { steadyIn } = require("./players");
 const { ArgumentError } = require("./errors");
 
 // The lengths a run takes, in seconds, and the most pictures it reads: that long
@@ -234,15 +235,21 @@ function unread(file, said, layout) {
 // shell would act on what such a name can hold. On Windows a path is written
 // with /, which every shell there takes, and may start with a drive and hold
 // the ~ of a short name. The AAC coder is named, as the one ffmpeg 9.1 takes by itself
-// can stand still for good. `whole` are filters before that of its `size`, and `sound` says
-// which sound it takes, and how many times more it reads the video for that (copyOf()).
-const EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-function goodCopy(file, { size = EVEN, whole = "", sound: { again = 0, maps = "" } = {} } = {}) {
+// can stand still for good. `whole` are filters before that of its `size`, `even` whether its
+// pictures come at a steady rate, and `sound` says which sound it takes, and how many times
+// more it reads the video for that (copyOf()).
+//
+// Of pictures at uneven times ffmpeg keeps as many as their average rate has places for, half
+// of a browser's recording, so they get 60 places a second. ffmpeg 4.4 and 6.1 can lose the
+// last one there, so it stands a tenth of a second longer before that.
+const EVEN = "crop=trunc(iw/2)*2:trunc(ih/2)*2";
+const PLACES = "tpad=stop_duration=0.1:stop_mode=clone,fps=60,";
+function goodCopy(file, { size = EVEN, whole = "", even = true, sound: { again = 0, maps = "" } = {} } = {}) {
   const windows = process.platform === "win32";
   const named = windows ? file.replaceAll("\\", "/") : file;
   const plain = (windows ? /^(?:[A-Za-z]:)?[A-Za-z0-9_./][A-Za-z0-9_./~-]*$/ : /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/).test(named);
   const name = plain ? named : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
-  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg${` -i ${name}`.repeat(1 + again)}${maps} -vf "${whole}${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
+  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg${` -i ${name}`.repeat(1 + again)}${maps} -vf "${whole}${even ? "" : PLACES}${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
 }
 
 // The same with what such a copy of this video would lose, for good, or fail on. Where each
@@ -251,12 +258,12 @@ function goodCopy(file, { size = EVEN, whole = "", sound: { again = 0, maps = ""
 // into AAC none whose channels have names it does not know, as those of a MiniDV tape or of
 // a film's 5.1 can: what the run would hear goes in as the one sound it makes (tracks.js),
 // as far as the picture, which `ends` that many seconds in. A look that fails adds nothing.
-async function copyOf(file, input, { codec, format, asked, ends, size, fields = true }) {
+async function copyOf(file, input, { codec, format, asked, ends, size, even, fields = true }) {
   const look = (wanted) =>
     wanted.catch((err) => {
       if (err.unstarted || err.stopped) throw err;
     });
-  return goodCopy(file, { size, whole: fields ? await look(wholeFrames(input, codec)) : "", sound: await look(soundOf(file, input, { format, asked, ends })) });
+  return goodCopy(file, { size, even, whole: fields ? await look(wholeFrames(input, codec)) : "", sound: await look(soundOf(file, input, { format, asked, ends })) });
 }
 
 async function wholeFrames(input, codec) {
@@ -334,6 +341,20 @@ async function opusReady(file, copy) {
     if (err.stopped || err.unstarted) throw err;
     throw new Error(`${quoted(path.basename(file))} comes back as a WebM, whose sound is Opus, and this ffmpeg has no Opus encoder (libopus). This makes an MP4 copy that works: ${await copy()}`);
   }
+}
+
+// An AVI says of none of its pictures when it is shown. Where it stores some in another
+// order than they are shown in, those that need a later one to be decoded (B), as most
+// H.264 does, a copy into an MP4 would show them in the stored one. Refuses where one of
+// the first 250 is such a one.
+async function timed(file, input, copy) {
+  let found = "";
+  try {
+    found = await framecrc(["-v", "error", ...DECODE, ...input, "-map", "0:V:0", "-vf", "trim=end_frame=250,select='eq(pict_type,B)'", "-frames:v", "1"]);
+  } catch (err) {
+    if (err.unstarted || err.stopped) throw err;
+  }
+  if (/^\d/m.test(found)) throw new Error(`${quoted(path.basename(file))} stores pictures in another order than they are shown in, and an AVI says of none when it is shown, so a copy of them would play out of order. This makes a copy that works: ${await copy()}`);
 }
 
 // The picture's size as it is shown, turned where the file says so, and the
@@ -499,6 +520,11 @@ async function probe(file, { sound = true, asked = null } = {}) {
     const its = { at: final.at * unit, own: final.duration * unit, tail: packets[packets.length - 1].duration * unit, before: before && !read.ends };
     last = final.at + (lastStands(its, stated(file, statedEnd)) / unit || step);
   }
+  // A recorder that says nothing of its rate gives the last one no time to stand, or a
+  // thousandth of a second, and no player shows such a one: it gets a step, a tenth of a
+  // second at most.
+  const brief = format !== "mov" && packets.length > 1 && !(final.duration * unit > 0.0015) && step * unit > 0.0015;
+  if (brief) last = final.at + Math.min(step, 0.1 / unit);
   // Where the picture starts on the video's timeline, and how long it is
   // from its first frame.
   const start = Number.isFinite(first) ? first * unit : 0;
@@ -517,7 +543,7 @@ async function probe(file, { sound = true, asked = null } = {}) {
   // size, which ffmpeg 4.4 fails on before this.
   if (!frames) throw picture && picture.dimensions === "0x0" ? noSize(file) : noFrames(file);
   // A file made to be sent as it is read starts its clock anywhere.
-  const copy = (how) => copyOf(file, input, { codec: picture.codec_id, format, asked, ends: (STREAMED.has(format) ? 0 : Math.max(0, start)) + seconds, ...how });
+  const copy = (how) => copyOf(file, input, { codec: picture.codec_id, format, asked, ends: (STREAMED.has(format) ? 0 : Math.max(0, start)) + seconds, even: steadyIn(times.map((t) => t * unit)), ...how });
   await sized(file, picture, frames + read.hidden, read.hidden, frames / seconds, copy);
   // The rate holds steady when every gap is a whole number of steps, give
   // or take a tick of the timebase or a millisecond (a 29.97 fps video in a
@@ -535,6 +561,7 @@ async function probe(file, { sound = true, asked = null } = {}) {
   const places = steps.reduce((sum, k) => sum + k, 0);
 
   const container = containerOf(picture.codec_id, format);
+  if (format === "avi") await timed(file, input, copy);
   // How ffmpeg is told to leave out a turn that the file does not name (noTurn()).
   const turn = (await holds(file, input, container, copy)) ? [] : await noTurn();
   if (sound && container === "webm") await opusReady(file, copy);
@@ -576,6 +603,9 @@ async function probe(file, { sound = true, asked = null } = {}) {
     // When its last picture comes, where the file's length alone says how long that
     // one stands, else null.
     stands: stands ? since(times[times.length - 1]) : null,
+    // The last picture the file stores, from 0, which mux() has to give the time to the end
+    // where the last one shown has none of its own, else null.
+    brief: brief ? frames + read.hidden - 1 : null,
     // How long the last picture stands, where a packet says that its own does so well
     // past that end, else 0.
     over: packets.some((p) => (p.at + p.duration - last) * unit > 0.05) ? (last - final.at) * unit : 0,

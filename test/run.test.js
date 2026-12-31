@@ -14,6 +14,7 @@ const { stepsJson, step, pressed } = require("./helpers-moments");
 
 const lists = (word) => spawnSync(FFMPEG, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout.includes(word);
 const webm = { skip: !(lists("libvpx") && lists("libopus")) && "this ffmpeg has no VP8 or Opus encoder" };
+const vp9 = { skip: !(lists("libvpx-vp9") && lists("libopus")) && "this ffmpeg has no VP9 or Opus encoder" };
 const FILES = ["SOUNDS.md", "effects.wav", "moments.json", "sheet-1.png", "video.mp4"];
 const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 // Every file of a folder by its name, as the hash of its bytes.
@@ -90,20 +91,30 @@ test("a picture some players do not take in an MP4 is told of, with the command 
   const said = JSON.parse(ok(withParams({ video: "demo.mp4", json: true }, { cwd: home })));
   const note = said.notes.filter((one) => one.startsWith("video.mp4's picture is "));
   assert.equal(note.length, 1);
-  assert.match(note[0], /^video\.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture\. This makes a copy that plays there: ffmpeg -i video\.mp4 /);
+  assert.match(note[0], /^video\.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture\. In its folder, this makes a copy that plays there: ffmpeg -i video\.mp4 /);
   const out = path.join(home, said.dir);
-  const [, line] = /This makes a copy that plays there: `(ffmpeg -i [^`]+)`\.$/m.exec(fs.readFileSync(path.join(out, "SOUNDS.md"), "utf8"));
+  const [, line] = /In its folder, this makes a copy that plays there: `(ffmpeg -i [^`]+)`\.$/m.exec(fs.readFileSync(path.join(out, "SOUNDS.md"), "utf8"));
   assert.ok(note[0].endsWith(line), line);
   const words = line.match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
   const copy = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
   assert.equal(copy.status, 0, copy.stderr);
   assert.match(spawnSync(FFMPEG, ["-hide_banner", "-i", path.join(out, "video-copy.mp4")], { encoding: "utf8" }).stderr, /Video: h264 .*yuv420p[\s\S]*Audio: aac/);
-  // The fields of a camcorder's film are made whole frames in the copy.
+  // The fields of a camcorder's film are made whole frames in the copy, before anything turns it.
   const tape = place("tape.mov", film("tape.mov", { seconds: 5, codec: ["-c:v", "mpeg2video", "-q:v", "4", "-vf", "setfield=tff", "-flags", "+ilme+ildct"], sound: music }));
   const [fields] = JSON.parse(ok(withParams({ video: "tape.mov", json: true }, { cwd: tape }))).notes.filter((one) => one.startsWith("video.mp4's picture is MPEG-2, "));
-  assert.match(fields, / ffmpeg -i video\.mp4 -vf "bwdif=mode=send_frame:deint=all,scale=/);
+  assert.match(fields, / ffmpeg -noautorotate -i video\.mp4 -vf "bwdif=mode=send_frame:deint=all,crop=/);
   const usual = place("usual.mp4", film("usual.mp4", { seconds: 5, codec: ["-c:v", "libx264", "-pix_fmt", "yuv420p"], sound: music }));
   assert.deepEqual(JSON.parse(ok(withParams({ video: "usual.mp4", json: true }, { cwd: usual }))).notes.filter((one) => /picture is|makes a copy/.test(one)), []);
+  // ffmpeg by itself makes H.264 in 4:4:4 of pictures.
+  const lines = place("lines.mp4", film("lines.mp4", { seconds: 5, codec: ["-c:v", "libx264", "-pix_fmt", "yuv444p"], sound: music }));
+  assert.match(JSON.parse(ok(withParams({ video: "lines.mp4", json: true }, { cwd: lines }))).notes.join("\n"), /^video\.mp4's picture is H\.264 in 4:4:4, copied as it was: Windows' own player shows no picture\. In its folder, this makes a copy that plays there: ffmpeg -i video\.mp4 /m);
+});
+
+test("nothing is said of a WebM, which comes back as one, and a picture in HDR gets no command, as H.264 would spoil it", vp9, () => {
+  const codec = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"];
+  const noted = (name, options) => JSON.parse(ok(withParams({ video: name, json: true }, { cwd: place(name, film(name, { seconds: 5, codec: options })) }))).notes.filter((one) => /'s picture is /.test(one));
+  assert.deepEqual(noted("web.webm", codec), []);
+  assert.deepEqual(noted("hdr.mp4", ["-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", ...codec, "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]), ["video.mp4's picture is VP9 in 10 bits, copied as it was: QuickTime Player and an iPhone's Photos do not open it, and Windows' own player shows no picture"]);
 });
 
 test("the call a run offers goes through as it stands: after a run it makes the same video beside it, after a look the video that look was of, and a look the user changed by skip and add gives the changed one", () => {

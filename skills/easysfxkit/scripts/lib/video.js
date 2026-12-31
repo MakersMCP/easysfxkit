@@ -72,9 +72,14 @@ const copyOf = (info) => flowing(["-v", "error", "-copyts", "-itsoffset", (-info
 // seconds after the sound: `over` is how long the last one stands, and the file's last
 // packet, where that is another one, then lasts no longer either, as whoever reads the
 // file next takes the last picture's length from it.
+//
+// A last picture that stands for no time at all in the video (`brief`, see probe()) is given
+// the time to its end so too. ffmpeg 4.4 writes it as one that no player shows, but reads it
+// back from there with a picture's length, which a second copy then keeps.
 async function mux(info, sound, out) {
-  const which = info.stands !== null ? `eq(N,${info.frames - 1})` : info.over ? `lt(PTS*TB,${info.seconds})*gt((PTS+DURATION)*TB,${info.seconds})` : "";
-  const rest = info.stands === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${info.over.toFixed(6)}/TB),DURATION)` : "DURATION";
+  const tail = info.stands !== null ? info.frames - 1 : info.brief;
+  const which = tail !== null ? `eq(N,${tail})` : info.over ? `lt(PTS*TB,${info.seconds})*gt((PTS+DURATION)*TB,${info.seconds})` : "";
+  const rest = tail === null ? `if(eq(NEXT_DTS,NOPTS),min(DURATION,${info.over.toFixed(6)}/TB),DURATION)` : "DURATION";
   const holds = which && info.container === "mp4" ? [`setts=pts=PTS:dts=DTS:duration='if(${which},${info.seconds}/TB-PTS,${rest})'`] : [];
   if (holds.length) {
     try {
@@ -85,6 +90,12 @@ async function mux(info, sound, out) {
     }
   }
   await lay(info, sound, out, 0);
+  if (info.brief !== null && info.container === "mp4") {
+    const first = path.join(path.dirname(sound), "video.first.mp4");
+    fs.renameSync(out, first);
+    await lay(info, sound, out, 0, [], ["-f", "mov", "-i", path.basename(first)]);
+    fs.rmSync(first);
+  }
   if (info.container !== "webm") return;
   const late = await startOf(out, info.container);
   if (late < LATE) return;
@@ -100,20 +111,21 @@ async function startOf(file, container) {
   return packets.length ? packets[0].at * unit : 0;
 }
 
-// Writes the file, the sound `later` seconds after its own time.
-async function lay(info, sound, out, later, more = []) {
+// Writes the file, the sound `later` seconds after its own time, the picture out of the
+// video or, where it is given, out of a copy of it (`from`).
+async function lay(info, sound, out, later, more = [], from = null) {
   const { format } = SOUND[info.container];
   const cut = cutTo(info).length > 0;
   await run(
     [
       ...["-v", "error", "-copyts"],
-      ...(cut ? ["-f", format, "-i", "pipe:0"] : ["-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input]),
+      ...(from || (cut ? ["-f", format, "-i", "pipe:0"] : ["-itsoffset", (-info.start).toFixed(6), ...opening(info.file).input])),
       ...["-itsoffset", later.toFixed(6), "-f", format, "-i", path.basename(sound)],
       ...["-map", "0:V:0", "-map", "1:a:0", "-c", "copy", ...more, ...tagOf(info), "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-metadata", `comment=${mark(version)}`],
       ...(info.container === "mp4" ? ["-movflags", "+faststart"] : []),
       ...["-n", path.resolve(out)],
     ],
-    cut ? copyOf(info) : null,
+    cut && !from ? copyOf(info) : null,
     { writes: path.resolve(out), cwd: path.dirname(sound) },
   );
 }

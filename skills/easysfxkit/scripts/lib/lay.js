@@ -106,7 +106,7 @@ async function lay(info, track, moments, { level, keysLevel }, run) {
   const notes = [];
   if (info.subtitles) notes.push(`The video's subtitles are not in the new one`);
   // A WebM comes back as the WebM it was, and plays where that did.
-  const copied = info.container === "mp4" && copiedWords(file, info).replace(/\.$/, "");
+  const copied = info.container === "mp4" && copiedWords(file, { ...info, even: info.steady, until: info.steady && info.stands === null ? 0 : info.seconds }).replace(/\.$/, "");
   if (copied) notes.push(copied);
   if (info.stands !== null) notes.push(`The video's last picture comes at ${info.stands.toFixed(2)} s and stands to its end at ${info.seconds.toFixed(2)} s, and only the length the file states says so`);
   for (const alone of [false, true]) {

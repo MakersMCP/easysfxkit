@@ -19,6 +19,7 @@ const { pictures, readPictures } = require(path.join(LIB, "sheet"));
 const { statedEnd } = require(path.join(LIB, "tracks"));
 const { asNine } = require("./fixtures/nine");
 const { readObject, build } = require("../skills/easysfxkit/scripts/easysfxkit");
+const { COMMAND } = require(path.join(LIB, "players"));
 
 const refused = (file, expected, options) => assert.rejects(probe(file, options), (err) => (assert.match(err.message, expected), true));
 const lacks = (kind, name) => !new RegExp(`^ \\S+ +${name}\\b`, "m").test(spawnSync("ffmpeg", ["-hide_banner", `-${kind}`], { encoding: "utf8" }).stdout);
@@ -259,6 +260,25 @@ function unheard(file) {
   return file;
 }
 
+test("the copy a note gives keeps the pictures of a recording whose frames come at uneven times, and its last one stands there as long as the file says", noH264, async () => {
+  // 47 pictures 64 to 86 ms apart, the last at 3.2 s, in a file that is 6 s long.
+  const file = recorded("uneven-copy.mkv", { codec: ["-c:v", "mpeg4", "-q:v", "4"], says: 6, at: "N*70+10*mod(N,3)+7*mod(N,5)" });
+  const run = withParams({ video: file, add: ["1 pop"], out: "uneven-copy", json: true });
+  assert.equal(run.status, 0, run.stderr);
+  const out = path.join(dir, "uneven-copy");
+  const [note] = JSON.parse(run.stdout).notes.filter((one) => /'s picture is /.test(one));
+  const words = COMMAND.exec(note)[1].match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
+  const copy = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
+  assert.equal(copy.status, 0, copy.stderr);
+  // Each picture stands in the copy from its own time on, to half a place of 60 a second:
+  // 9 ms after it comes the copy shows the same.
+  const vfr = VFR.map((arg) => (arg === "vfr" ? "passthrough" : arg)).map((arg, i, all) => (all[0] === "-vsync" && i ? "0" : arg));
+  const alike = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", "-i", path.join(out, "video.mp4"), "-i", path.join(out, "video-copy.mp4"), "-lavfi", "[0:v]setpts=PTS+0.009/TB[was];[was][1:v]psnr=f=-", ...vfr, "-f", "null", "-"], { encoding: "utf8" }).stdout.split("\n").map((line) => /\bpsnr_avg:([\d.]+|inf)/.exec(line)).filter(Boolean).map((m) => (m[1] === "inf" ? 99 : Number(m[1])));
+  assert.ok(alike.length >= 47 && alike.every((level) => level > 30), alike.join(" "));
+  const info = await probe(path.join(out, "video-copy.mp4"));
+  assert.ok(Math.abs(info.seconds - 6) < 0.1, String(info.seconds));
+});
+
 test("a silent recording runs to the length a web app wrote into it, and its last picture stands to there, also under a sound at its end", noVp8, async () => {
   const webm = recorded("stands.webm", { codec: VP8, says: 6 });
   const info = await probe(webm);
@@ -449,6 +469,49 @@ async function copied(file) {
   return { command, copy: path.join(cwd, "good-copy.mp4") };
 }
 
+test("the copy keeps the pictures of a recording whose frames come at uneven times", noH264, async () => {
+  // 47 pictures 64 to 86 ms apart in a codec neither container holds.
+  const file = recorded("uneven-edit.mkv", { codec: ["-c:v", "prores_ks", "-profile:v", "0"], says: 3.3, at: "N*70+10*mod(N,3)+7*mod(N,5)" });
+  const { copy } = await copied(file);
+  const vfr = VFR.map((arg) => (arg === "vfr" ? "passthrough" : arg)).map((arg, i, all) => (all[0] === "-vsync" && i ? "0" : arg));
+  const alike = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", "-i", file, "-i", copy, "-lavfi", "[0:v]format=yuv420p,setpts=PTS+0.009/TB[was];[was][1:v]psnr=f=-", ...vfr, "-f", "null", "-"], { encoding: "utf8" }).stdout.split("\n").map((line) => /\bpsnr_avg:([\d.]+|inf)/.exec(line)).filter(Boolean).map((m) => (m[1] === "inf" ? 99 : Number(m[1])));
+  assert.ok(alike.length >= 47 && alike.every((level) => level > 30), alike.join(" "));
+  assert.ok(Math.abs((await probe(copy)).seconds - 3.3) < 0.15);
+});
+
+test("an AVI that stores its pictures in another order than they are shown in is refused, as an AVI says of none when it is shown, with the command of a copy, which the kit takes", noH264, async () => {
+  const avi = (name, bf) => film(name, { sound: "sine=duration=2", audio: ["-c:a", "pcm_s16le"], codec: ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", bf, "-x264-params", "b-adapt=0"] });
+  const file = avi("stored.avi", "2");
+  await refused(file, /^"stored\.avi" stores pictures in another order than they are shown in, and an AVI says of none when it is shown, so a copy of them would play out of order\. This makes a copy that works: ffmpeg -i /);
+  const { copy } = await copied(file);
+  const info = await probe(copy);
+  // An AVI's times put the first picture two frames late, and ffmpeg before 7 repeats it to fill them.
+  assert.ok(info.container === "mp4" && info.codec === "h264" && [50, 52].includes(info.frames) && info.sound === "aac", JSON.stringify([info.container, info.codec, info.frames, info.sound]));
+  assert.equal((await probe(avi("unstored.avi", "0"))).frames, 50);
+});
+
+test("a last picture that stands for no time at all in the file, as a recorder leaves it that says nothing of its rate, stands for a step and is shown in video.mp4", noH264, async () => {
+  const can = /^ +-duration /m.test(spawnSync(FFMPEG, ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout);
+  for (const bf of ["0", "2"]) {
+    const file = recorded(`brief-${bf}.mkv`, { codec: ["-c:v", "libx264", "-bf", bf, "-pix_fmt", "yuv420p"], says: 3.4, at: "N*70+10*mod(N,3)+7*mod(N,5)" });
+    const bytes = fs.readFileSync(file);
+    const rate = bytes.indexOf(Buffer.from([0x23, 0xe3, 0x83, 0x84]));
+    assert.ok(rate > 0, "it states its rate");
+    Buffer.from([0xec, 0x86]).copy(bytes, rate);
+    fs.writeFileSync(file, bytes);
+    const info = await probe(file);
+    assert.ok(info.times.length === 47 && info.seconds - info.times[46] > 0.05 && info.seconds - info.times[46] <= 0.1, `${info.times[46]} to ${info.seconds}`);
+    const run = withParams({ video: file, add: ["1 pop"], out: `brief-${bf}` });
+    assert.equal(run.status, 0, run.stderr);
+    const made = path.join(dir, `brief-${bf}`, "video.mp4");
+    // ffmpeg hides none of them as it reads the film.
+    const listed = spawnSync(FFMPEG, ["-v", "error", "-i", made, "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "pipe:1"], { encoding: "utf8" }).stdout.split("\n").filter((line) => /^0,/.test(line));
+    assert.deepEqual([listed.length, listed.filter((line) => /F=0x[0-9a-f]*[4-7c-f]$/i.test(line))], [47, []]);
+    const long = pictureLength(made);
+    assert.ok(can ? Math.abs(long - info.seconds) < 0.002 : long > info.times[46], `${long}`);
+  }
+});
+
 test("the copy has whole pictures of a tape's fields, and leaves those as they are that are whole in a file which says otherwise", noH264, async () => {
   const PRORES = ["-c:v", "prores_ks", "-profile:v", "0", "-flags", "+ildct"];
   // A bar that goes eight pixels a field, on a MiniDV tape: how many points a row of a
@@ -474,13 +537,13 @@ test("the copy has whole pictures of a tape's fields, and leaves those as they a
   // ffmpeg 4.4 has no -display_rotation, and takes the turn as a tag of the picture's.
   if (spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-display_rotation", "90", "-i", lying, "-c", "copy", upright]).status) ffmpeg(["-i", lying, "-c", "copy", "-metadata:s:v:0", "rotate=90", upright]);
   const turned = await copied(upright);
-  assert.match(turned.command, / -vf "transpose=clock,bwdif=[^"]*,transpose=cclock,scale=/);
+  assert.match(turned.command, / -vf "transpose=clock,bwdif=[^"]*,transpose=cclock,crop=/);
   assert.ok(comb(turned.copy, 720, 576, "transpose=clock,") < 0.1, `${comb(turned.copy, 720, 576, "transpose=clock,")} points a row stand out of the turned one`);
 
   const whole = path.join(dir, "whole.mov");
   ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25:start_scale=1.5:end_scale=0.3:end_pts=100", "-t", "2", "-vf", "setfield=tff", ...PRORES, whole]);
   // Whole as each of them is taken there, but where fields come after all.
-  assert.match((await copied(whole)).command, / -vf "setfield=prog,idet=[^",]*,bwdif=[^",]*,scale=/);
+  assert.match((await copied(whole)).command, / -vf "setfield=prog,idet=[^",]*,bwdif=[^",]*,crop=/);
   // A HuffYUV, whose decoder says nothing of its frames, by what the file names.
   const huff = path.join(dir, "huff.mkv");
   ffmpeg(["-i", tape, "-c:v", "huffyuv", "-pix_fmt", "yuv422p", "-flags", "+ildct+ilme", huff]);
