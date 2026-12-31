@@ -8,10 +8,10 @@
 
 const fs = require("node:fs");
 const { RATE, decode, handed, measure, opening, run: ffmpeg } = require("./audio");
-const { Ear } = require("./levels");
+const { Ear, floatsOf } = require("./levels");
 const { samplesOf } = require("./mix");
 const { CEILING } = require("./lay");
-const { inWords, tracksWords, TO_METER } = require("./tracks");
+const { inWords, tracksWords, TO_METER, Sides, sideOf, sideWords } = require("./tracks");
 
 // How far past the picture an old sound is kept, in seconds.
 const TAIL = 60;
@@ -39,25 +39,38 @@ async function soundStart(file, { track }) {
 // How decode() is told of some of the video's tracks: one is read as it is, and
 // several as the one sound they make, `lasts` seconds of it.
 const reading = (info, tracks, lasts, gain = 0) => {
-  const [{ track, channels }] = tracks;
-  return { from: info.start, most: lasts, ...(tracks.length > 1 ? { several: tracks.map((one) => ({ stream: one.track - 1, channels: one.channels })), gain } : { stream: track - 1, mono: channels === 1 }) };
+  const [{ track, channels, side }] = tracks;
+  return { from: info.start, most: lasts, ...(tracks.length > 1 ? { several: tracks.map((one) => ({ stream: one.track - 1, channels: one.channels, side: one.side })), gain } : { stream: track - 1, mono: channels === 1, side }) };
 };
 
 // Each of several sound tracks by itself, with how loud it is, -Infinity where
-// nothing is heard in it, and how many samples it has for each side, none where it
-// holds nothing.
+// nothing is heard in it, how many samples it has for each side, none where it
+// holds nothing, and which `side` it is on alone (sideOf() in tracks.js): that one is
+// as loud as it is on both.
 async function weighed(info, most) {
   const out = [];
   for (const one of info.hears) {
     let pairs = 0;
-    let lufs = -Infinity;
+    let sides;
+    const loud = async (track) => {
+      sides = new Sides();
+      const sound = handed(async (each) => {
+        const heard = async (some) => {
+          sides.take(floatsOf(some));
+          await each(some);
+        };
+        pairs = await decode(info.file, { ...reading(info, [track], most), each: heard });
+      });
+      return (await measure(sound, `${TO_METER},`)).integrated;
+    };
     try {
-      const sound = handed(async (each) => (pairs = await decode(info.file, { ...reading(info, [one], most), each })));
-      lufs = (await measure(sound, `${TO_METER},`)).integrated;
+      const lufs = await loud(one);
+      const side = one.channels === 2 ? sideOf(sides.levels()) : null;
+      out.push({ ...one, side, lufs: side ? await loud({ ...one, side }) : lufs, pairs });
     } catch (err) {
       if (!err.noAudio) throw err;
+      out.push({ ...one, side: null, lufs: -Infinity, pairs });
     }
-    out.push({ ...one, lufs, pairs });
   }
   return out;
 }
@@ -75,14 +88,16 @@ async function readTrack(info, run) {
   const all = info.hears.length > 1 ? await weighed(info, most) : info.hears;
   const holding = all.filter(({ pairs }) => pairs !== 0);
   const loudest = holding.filter(({ lufs }) => lufs !== -Infinity);
-  const tracks = [loudest, holding, all.slice(0, 1)].find((some) => some.length);
+  let tracks = [loudest, holding, all.slice(0, 1)].find((some) => some.length);
   const lasts = tracks.length > 1 ? Math.max(...tracks.map(({ pairs }) => pairs)) / RATE : most;
 
   let ear;
+  let sides;
   let read;
   let empty = false;
   const take = async (gain) => {
     ear = new Ear();
+    sides = new Sides();
     read = 0;
     const out = await fs.promises.open(file, "wx");
     try {
@@ -92,6 +107,7 @@ async function readTrack(info, run) {
           const some = chunk.subarray(0, Math.max(0, kept - ear.pairs) * 8);
           if (!some.length) return;
           ear.take(some);
+          sides.take(floatsOf(some));
           await out.writeFile(some);
         },
       });
@@ -105,6 +121,13 @@ async function readTrack(info, run) {
     return ear.pairs ? measure(samplesOf([file], ear.pairs)) : { integrated: -Infinity, truePeak: -Infinity };
   };
   let { integrated, truePeak } = await take(0);
+  // The only one is read again where it is on one side alone, now to both.
+  const side = tracks.length === 1 && tracks[0].channels === 2 && !tracks[0].side ? sideOf(sides.levels()) : null;
+  if (side) {
+    tracks = [{ ...tracks[0], side }];
+    fs.unlinkSync(file);
+    ({ integrated, truePeak } = await take(0));
+  }
   // One sound of the video's stays as it is, however high it peaks. That several do
   // so together is the kit's adding, and a player would clip what it wrote of it.
   const over = tracks.length > 1 ? Math.max(0, truePeak - CEILING) : 0;
@@ -115,6 +138,7 @@ async function readTrack(info, run) {
   const pairs = ear.pairs;
   const own = ear.own();
   const notes = tracksNotes(info, all, empty);
+  for (const one of tracks) if (one.side) notes.push(sideWords(one.side, info.hears.length + info.others.length > 1 ? `sound track ${one.track} of the video` : "the video's sound", "The new video has it on both"));
   if (over) notes.push(`The sound tracks peak at ${(over + CEILING).toFixed(1)} dBTP together, so the new video has them ${over.toFixed(1)} dB quieter`);
   const wide = Math.max(...tracks.map(({ channels }) => channels));
   if (wide > 2) notes.push(`The video's sound has ${wide} channels, and is brought to two in the new video`);

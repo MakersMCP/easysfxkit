@@ -19,7 +19,7 @@ const { programPath, placesOf, isBare, wholePath, findProgram } = require("./pro
 const { damaged, boxes, inColor, plain, failure, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
 const { tell } = require("./media");
 const { ofFile, keepGiven, changedGiven } = require("./given");
-const { asOne } = require("./tracks");
+const { asOne, onBoth } = require("./tracks");
 const { UNSHOWN, unneeded } = require("./unseen");
 const { cut } = require("./params");
 const { saying } = require("./said");
@@ -825,7 +825,8 @@ async function floats(chunks) {
 // sound starts before it, silence where the sound starts after it or has a
 // gap, so a second into the sound is a second into the picture. A `mono`
 // stream plays on both sides as loud as it is, as a player plays it, where
-// ffmpeg's own way to two channels takes 3 dB off it.
+// ffmpeg's own way to two channels takes 3 dB off it. One of two channels that is on
+// one `side` alone is brought to both (tracks.js).
 // It is read only up to `most` seconds past `from`: ffmpeg's atrim drops what
 // comes later before aresample fills a gap, as a timestamp that jumps hours
 // on, as in a damaged file, had it fill those hours with silence, gigabytes
@@ -835,16 +836,16 @@ async function floats(chunks) {
 // With `each` the samples go to it as they come, as Buffers of whole pairs of
 // floats, and the number of pairs is what comes back; without it the floats
 // themselves do, all of them held.
-// Of `several` streams, each { stream, channels }, the one sound they make comes
+// Of `several` streams, each { stream, channels, side }, the one sound they make comes
 // back, `most` seconds of it (asOne() in tracks.js), `gain` dB louder.
 // Refused when it cannot be read, or is cut short or damaged: an MP4 or a MOV
 // whose index stops part way by its own boxes, as ffmpeg may read part of one
 // and say nothing, or comes after an ID3v2 tag (see refusedByBoxes() in
 // unread.js), and any file ffmpeg says so of as it reads.
 const PAIR = 8;
-async function decode(file, { from = 0, most, stream = 0, mono = false, several = null, gain = 0, each = null }) {
-  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : [])];
-  const one = several ? ["-filter_complex", `${asOne(several.map((track) => ({ index: `a:${track.stream}`, channels: track.channels })), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
+async function decode(file, { from = 0, most, stream = 0, mono = false, side = null, several = null, gain = 0, each = null }) {
+  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : side ? [onBoth(side)] : [])];
+  const one = several ? ["-filter_complex", `${asOne(several.map((track) => ({ index: `a:${track.stream}`, channels: track.channels, side: track.side })), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
   const at = where(file);
   const { input } = opening(file);
   const layout = boxes(at);

@@ -19,6 +19,13 @@ const FAMILY = { click: 0, popup: 0, keys: -3, slide: -3, scroll: -3, cut: -3 };
 const SINK = 0.5;
 const SINK_MOST = 3;
 
+// The samples of a piece of a pipe. Floats start at a multiple of 4 in memory, and such
+// a piece may not.
+function floatsOf(buffer) {
+  const at = buffer.byteOffset % 4 ? new Uint8Array(buffer) : buffer;
+  return new Float32Array(at.buffer, at.byteOffset, at.length / 4);
+}
+
 const lufs = (energy) => (energy > 0 ? -0.691 + 10 * Math.log10(energy) : -Infinity);
 
 // BS.1770's weighting at 48 kHz, two filters one after the other, for one
@@ -166,9 +173,7 @@ class Ear {
     this.wrong = 0;
   }
   take(buffer) {
-    // Floats start at a multiple of 4 in memory; a piece of a pipe may not.
-    const at = buffer.byteOffset % 4 ? new Uint8Array(buffer) : buffer;
-    const x = new Float32Array(at.buffer, at.byteOffset, at.length / 4);
+    const x = floatsOf(buffer);
     const end = this.pairs + x.length / 2;
     if (end / BIN + 1 > this.sums.length) {
       const longer = new Float64Array(Math.ceil((2 * end) / BIN) + 2);
@@ -298,4 +303,4 @@ function aim(own, kind, time, place = 0) {
   return there - UNDER + FAMILY[kind] - (kind === "keys" ? Math.min(SINK_MOST, SINK * place) : 0);
 }
 
-module.exports = { Ear, heardIn, changing, integrated, passages, countsAs, near, aim, loudest, lufs, QUIET };
+module.exports = { floatsOf, Ear, heardIn, changing, integrated, passages, countsAs, near, aim, loudest, lufs, QUIET };

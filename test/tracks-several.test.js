@@ -111,6 +111,42 @@ test("two sound tracks a player plays together are both in the new video, each a
   assert.match(fs.readFileSync(path.join(out, "SOUNDS.md"), "utf8"), /both play together: 1 \(stereo, .*as --sound-tracks 2\./);
 });
 
+test("a voice on one side alone is on both in the new video, as loud as it was, and one whose sides take each other away too", () => {
+  const voice = "0.25*sin(2*PI*1000*t)";
+  const sides = (name, left, right) => {
+    const file = path.join(dir, name);
+    ffmpeg(["-i", bare(), "-f", "lavfi", "-i", `aevalsrc=${left}|${right}:s=48000:d=4`, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", file]);
+    return file;
+  };
+  const single = "as a microphone on one input of an audio interface is recorded. The new video has it on both";
+  // An open input hisses, 73 dB under full scale.
+  for (const [name, left, right, wanted] of [
+    ["left.mp4", voice, "0", `The video's sound is on the left side alone, ${single}`],
+    ["right.mov", "0.0003*(2*random(0)-1)", voice, `The video's sound is on the right side alone, ${single}`],
+    ["against.mp4", voice, `-${voice}`, "The two sides of the video's sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker nothing of it is heard. The new video has it on both"],
+  ]) {
+    const video = sides(name, left, right);
+    const { file, report } = run(video);
+    assert.deepEqual(report.notes.filter((note) => /side/.test(note)), [wanted]);
+    for (const side of ["L", "R"]) assert.ok(Math.abs(db(level(file, VOICE, 0.3, 3.5, side) / VOICE[1])) < 0.3, `${name}, side ${side}: ${level(file, VOICE, 0.3, 3.5, side)}`);
+    // -12 LUFS on one side of a tone of 0.25, and 3 more on the two.
+    assert.ok(Math.abs(report.before.lufs + 12) < 0.6, `${name}: ${report.before.lufs} LUFS`);
+  }
+  // One with a quieter side stays as it is.
+  const { file, report } = run(sides("quieter.mp4", voice, `0.2*${voice}`));
+  assert.deepEqual(report.notes.filter((note) => /side/.test(note)), []);
+  assert.ok(Math.abs(db(level(file, VOICE, 0.3, 3.5, "L") / level(file, VOICE, 0.3, 3.5, "R")) - 14) < 0.3);
+});
+
+test("of two sound tracks the one on one side alone is on both, beside the other as it is, and its loudness is that of both", () => {
+  const video = path.join(dir, "one-of-two.mp4");
+  ffmpeg(["-i", bare(), ...tone(SYSTEM, 4), "-f", "lavfi", "-i", "aevalsrc=0|0.25*sin(2*PI*1000*t):s=48000:d=4", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", ...flags([true, true]), video]);
+  const { file, notes } = run(video, { "sound-tracks": "1,2" });
+  both(file);
+  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(notes[0])[1]) + 12) < 0.6, notes[0]);
+  assert.equal(notes[1], "Sound track 2 of the video is on the right side alone, as a microphone on one input of an audio interface is recorded. The new video has it on both");
+});
+
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {
   for (const [name, more] of [["off.mp4", { on: [true, false] }], ["instead.mov", { together: false }]]) {
     const video = two(name, more);
