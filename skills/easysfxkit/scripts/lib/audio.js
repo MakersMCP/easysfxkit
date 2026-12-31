@@ -19,7 +19,7 @@ const { programPath, placesOf, isBare, wholePath, findProgram } = require("./pro
 const { damaged, boxes, inColor, plain, failure, ownLines, noStream, noIndex, indexError, refusedByBoxes, noData, unopened, unnamed } = require("./unread");
 const { tell } = require("./media");
 const { ofFile, keepGiven, changedGiven } = require("./given");
-const { asOne, onBoth } = require("./tracks");
+const { asOne, onBoth, HELD, Clock, filling } = require("./tracks");
 const { UNSHOWN, unneeded } = require("./unseen");
 const { cut } = require("./params");
 const { saying } = require("./said");
@@ -831,6 +831,26 @@ async function floats(chunks) {
   return out;
 }
 
+// From how far off its own clock on a file's sound `stream` is put right as it is read
+// (Clock in tracks.js), or null where aresample's own tenth of a second does. Its packets
+// are listed for that, once.
+const fills = new Map();
+function fillOf(file, stream) {
+  const key = `${stream} ${where(file)}`;
+  const look = async () => {
+    const clock = new Clock();
+    try {
+      await run(["-v", "error", "-copyts", ...opening(file).input, "-map", `0:a:${stream}`, "-c", "copy", "-copyinkf:a", "-f", "framecrc", "pipe:1"], null, { each: async (chunk) => clock.read(chunk) });
+    } catch (err) {
+      if (err.unstarted || err.stopped) throw err;
+      return null;
+    }
+    return clock.fill();
+  };
+  if (!fills.has(key)) fills.set(key, look());
+  return fills.get(key);
+}
+
 // The first sound stream of a video, or the one numbered `stream` from 0, as
 // interleaved stereo floats at RATE on the video's own timeline from the
 // second `from` on, the time of its picture's first frame: cut where the
@@ -838,7 +858,7 @@ async function floats(chunks) {
 // gap, so a second into the sound is a second into the picture. A `mono`
 // stream plays on both sides as loud as it is, as a player plays it, where
 // ffmpeg's own way to two channels takes 3 dB off it. One of two channels that is on
-// one `side` alone is brought to both (tracks.js).
+// one `side` alone is brought to both (tracks.js), and held under full scale.
 // It is read only up to `most` seconds past `from`: ffmpeg's atrim drops what
 // comes later before aresample fills a gap, as a timestamp that jumps hours
 // on, as in a damaged file, had it fill those hours with silence, gigabytes
@@ -856,8 +876,8 @@ async function floats(chunks) {
 // unread.js), and any file ffmpeg says so of as it reads.
 const PAIR = 8;
 async function decode(file, { from = 0, most, stream = 0, mono = false, side = null, several = null, gain = 0, each = null }) {
-  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : side ? [onBoth(side)] : [])];
-  const one = several ? ["-filter_complex", `${asOne(several.map((track) => ({ index: `a:${track.stream}`, channels: track.channels, side: track.side })), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
+  const filters = [`atrim=end=${(from + most).toFixed(6)}`, `asetpts=PTS-round(${from.toFixed(6)}/TB)`, `aresample=${RATE}:async=1:first_pts=0${several ? "" : filling({ fill: await fillOf(file, stream) })}`, ...(mono ? ["pan=stereo|c0=c0|c1=c0"] : side ? [onBoth(side), HELD] : [])];
+  const one = several ? ["-filter_complex", `${asOne(await Promise.all(several.map(async (track) => ({ index: `a:${track.stream}`, channels: track.channels, side: track.side, fill: await fillOf(file, track.stream) }))), { start: from, seconds: most, rate: RATE })};[one]volume=${gain.toFixed(2)}dB[all]`, "-map", "[all]"] : ["-map", `0:a:${stream}`, "-vn", "-af", filters.join(",")];
   const at = where(file);
   const { input } = opening(file);
   const layout = boxes(at);

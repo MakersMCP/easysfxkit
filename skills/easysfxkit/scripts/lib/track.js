@@ -45,28 +45,23 @@ const reading = (info, tracks, lasts, gain = 0) => {
 
 // Each of several sound tracks by itself, with how loud it is, -Infinity where
 // nothing is heard in it, how many samples it has for each side, none where it
-// holds nothing, and which `side` it is on alone (sideOf() in tracks.js): that one is
-// as loud as it is on both.
+// holds nothing, and which `side` it is on alone (sideOf() in tracks.js).
 async function weighed(info, most) {
   const out = [];
   for (const one of info.hears) {
     let pairs = 0;
     let sides;
-    const loud = async (track) => {
+    const sound = handed(async (each) => {
       sides = new Sides();
-      const sound = handed(async (each) => {
-        const heard = async (some) => {
-          sides.take(floatsOf(some));
-          await each(some);
-        };
-        pairs = await decode(info.file, { ...reading(info, [track], most), each: heard });
-      });
-      return (await measure(sound, `${TO_METER},`)).integrated;
-    };
+      const heard = async (some) => {
+        sides.take(floatsOf(some));
+        await each(some);
+      };
+      pairs = await decode(info.file, { ...reading(info, [one], most), each: heard });
+    });
     try {
-      const lufs = await loud(one);
-      const side = one.channels === 2 ? sideOf(sides.levels()) : null;
-      out.push({ ...one, side, lufs: side ? await loud({ ...one, side }) : lufs, pairs });
+      const { integrated: lufs } = await measure(sound, `${TO_METER},`);
+      out.push({ ...one, side: one.channels === 2 ? sideOf(sides.levels()) : null, lufs, pairs });
     } catch (err) {
       if (!err.noAudio) throw err;
       out.push({ ...one, side: null, lufs: -Infinity, pairs });
@@ -121,6 +116,8 @@ async function readTrack(info, run) {
     return ear.pairs ? measure(samplesOf([file], ear.pairs)) : { integrated: -Infinity, truePeak: -Infinity };
   };
   let { integrated, truePeak } = await take(0);
+  // What the video had before is said of it as it was.
+  const had = { lufs: integrated, peak: truePeak };
   // The only one is read again where it is on one side alone, now to both.
   const side = tracks.length === 1 && tracks[0].channels === 2 && !tracks[0].side ? sideOf(sides.levels()) : null;
   if (side) {
@@ -151,7 +148,7 @@ async function readTrack(info, run) {
   // hears the video knows, so the run says what it took it for.
   if (own.steady) notes.push(`The video's own sound, ${loud} LUFS, is as steady as the noise of a room, so the effects are set nearly as over silence and may be louder than it: if it is music or a voice, a lower level brings them under it`);
   else if (own.heard === "quiet") notes.push(`The video's own sound is very quiet, ${loud} LUFS, and the effects are set by it, so they are quiet too: level turns them up`);
-  return { lufs: integrated, peak: truePeak, heard: own.heard, notes, file, pairs, own };
+  return { ...(side ? had : { lufs: integrated, peak: truePeak }), heard: own.heard, notes, file, pairs, own };
 }
 
 // What a run says of which of the video's sound tracks the new one has: whether it was

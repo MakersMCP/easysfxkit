@@ -123,28 +123,65 @@ test("a voice on one side alone is on both in the new video, as loud as it was, 
   for (const [name, left, right, wanted] of [
     ["left.mp4", voice, "0", `The video's sound is on the left side alone, ${single}`],
     ["right.mov", "0.0003*(2*random(0)-1)", voice, `The video's sound is on the right side alone, ${single}`],
-    ["against.mp4", voice, `-${voice}`, "The two sides of the video's sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker nothing of it is heard. The new video has it on both"],
+    ["against.mp4", voice, `-${voice}`, "The two sides of the video's sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker little or nothing of it is heard. The new video has it on both"],
   ]) {
     const video = sides(name, left, right);
     const { file, report } = run(video);
     assert.deepEqual(report.notes.filter((note) => /side/.test(note)), [wanted]);
     for (const side of ["L", "R"]) assert.ok(Math.abs(db(level(file, VOICE, 0.3, 3.5, side) / VOICE[1])) < 0.3, `${name}, side ${side}: ${level(file, VOICE, 0.3, 3.5, side)}`);
-    // -12 LUFS on one side of a tone of 0.25, and 3 more on the two.
-    assert.ok(Math.abs(report.before.lufs + 12) < 0.6, `${name}: ${report.before.lufs} LUFS`);
+    // Before, a tone of 0.25 is at -15 LUFS on one side, and at -12 on the two.
+    assert.ok(Math.abs(report.before.lufs + (name === "against.mp4" ? 12 : 15)) < 0.6, `${name}: ${report.before.lufs} LUFS before`);
+    assert.ok(Math.abs(report.after.lufs + 12) < 0.8, `${name}: ${report.after.lufs} LUFS after`);
   }
+  // A beep of the computer's on both sides, for a moment, is not cut off at full scale, and
+  // what the run says the video had is what it had.
+  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.015)";
+  const loud = run(sides("beep.mp4", `0.5*sin(2*PI*1000*t)+${beep}`, beep));
+  const { L } = heard(loud.file);
+  const top = (from, to) => L.subarray(Math.round(48000 * from), Math.round(48000 * to)).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  assert.ok(top(1.9, 2.1) > 0.7 && top(1.9, 2.1) < 0.95, `the beep reaches ${top(1.9, 2.1)}`);
+  assert.ok(Math.abs(top(3, 3.5) - 0.5) < 0.03, `the voice after it reaches ${top(3, 3.5)}`);
+  assert.ok(Math.abs(loud.report.before.lufs + 9) < 0.6, `${loud.report.before.lufs} LUFS before`);
   // One with a quieter side stays as it is.
   const { file, report } = run(sides("quieter.mp4", voice, `0.2*${voice}`));
   assert.deepEqual(report.notes.filter((note) => /side/.test(note)), []);
   assert.ok(Math.abs(db(level(file, VOICE, 0.3, 3.5, "L") / level(file, VOICE, 0.3, 3.5, "R")) - 14) < 0.3);
 });
 
-test("of two sound tracks the one on one side alone is on both, beside the other as it is, and its loudness is that of both", () => {
+test("of two sound tracks the one on one side alone is on both, beside the other as it is, and its loudness is told as the video has it", () => {
   const video = path.join(dir, "one-of-two.mp4");
   ffmpeg(["-i", bare(), ...tone(SYSTEM, 4), "-f", "lavfi", "-i", "aevalsrc=0|0.25*sin(2*PI*1000*t):s=48000:d=4", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", ...flags([true, true]), video]);
   const { file, notes } = run(video, { "sound-tracks": "1,2" });
   both(file);
-  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(notes[0])[1]) + 12) < 0.6, notes[0]);
+  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(notes[0])[1]) + 15) < 0.6, notes[0]);
   assert.equal(notes[1], "Sound track 2 of the video is on the right side alone, as a microphone on one input of an audio interface is recorded. The new video has it on both");
+});
+
+test("a sound that lacks a few packets, or has a few too many, stays beside the picture", () => {
+  // A tone for a second, then a voice half a second into the next part, which begins some
+  // hundredths of a second after the tone's end, or before it.
+  const part = (name, sound) => {
+    ffmpeg(["-f", "lavfi", "-i", `aevalsrc=${sound}`, "-c:a", "aac", "-b:a", "128k", path.join(dir, name)]);
+    return `file '${path.join(dir, name)}'`;
+  };
+  const [a, b] = [part("hole-a.m4a", "0.2*sin(2*PI*300*t):s=48000:d=1"), part("hole-b.m4a", "0.25*sin(2*PI*1000*t)*gte(t\\,0.5):s=48000:d=2.5")];
+  for (const begins of [1.08, 0.96]) {
+    const list = path.join(dir, `hole-${begins}.txt`);
+    fs.writeFileSync(list, [a, `duration ${begins}`, b].join("\n"));
+    const video = path.join(dir, `hole-${begins}.mp4`);
+    ffmpeg(["-i", bare(), "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v", "-map", "1:a", "-c", "copy", video]);
+    const voice = (file) => heard(file).L.findIndex((v, i) => i > 48000 * 1.2 && Math.abs(v) > 0.1) / 48000;
+    // Where it is by the times of its packets, and where ffmpeg has it that lets a tenth
+    // of a second go.
+    const [held, loose] = [":min_hard_comp=0.001", ""].map((most, n) => {
+      const wav = path.join(dir, `hole-${begins}-${n}.wav`);
+      ffmpeg(["-i", video, "-map", "0:a", "-af", `aresample=48000:async=1:first_pts=0${most}`, wav]);
+      return voice(wav);
+    });
+    assert.ok(Math.abs(held - loose) > 0.03, `${held}, ${loose}`);
+    const at = voice(run(video).file);
+    assert.ok(Math.abs(at - held) < 0.003, `the voice begins at ${at} s, not at ${held}`);
+  }
 });
 
 test("a track that is off, or that stands for another one, is left out, and --sound-tracks takes any of them", () => {
