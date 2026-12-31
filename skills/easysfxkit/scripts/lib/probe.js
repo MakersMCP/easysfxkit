@@ -230,14 +230,15 @@ function unread(file, said, layout) {
 // stands in it as it is; any other is left for the person to put in, as a
 // shell would act on what such a name can hold. On Windows a path is written
 // with /, which every shell there takes, and may start with a drive and hold
-// the ~ of a short name.
+// the ~ of a short name. The AAC coder is named, as the one ffmpeg 9.1 takes by itself
+// can stand still for good.
 const EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
 function goodCopy(file, size = EVEN) {
   const windows = process.platform === "win32";
   const named = windows ? file.replaceAll("\\", "/") : file;
   const plain = (windows ? /^(?:[A-Za-z]:)?[A-Za-z0-9_./][A-Za-z0-9_./~-]*$/ : /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/).test(named);
   const name = plain ? named : `in${/\.[a-z0-9]{1,5}$/i.test(file) ? path.extname(file).toLowerCase() : ".mov"}`;
-  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name} -vf "${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 256k good-copy.mp4`;
+  return `${plain ? "" : `with your video's name in place of ${name}, `}ffmpeg -i ${name} -vf "${size}" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4`;
 }
 
 // The container the result goes into. A picture a browser records, VP8, VP9

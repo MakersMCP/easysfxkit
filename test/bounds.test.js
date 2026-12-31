@@ -65,7 +65,7 @@ test("README.md says the bounds the kit has", () => {
 
 test("a picture too large to decode in a run's memory, and more pixels in all than a run reads, are refused by the size the file gives, before one is decoded, with a command that makes a copy that works", () => {
   const large = cost(film("large.mp4", { size: "6400x3600", rate: 5 }));
-  assert.equal(large.said.replaceAll(`${dir.replaceAll("\\", "/")}/`, ""), 'easysfxkit: The picture of "large.mp4" is 6400 by 3600, and easysfxkit takes one of 6144 by 3456 at most, or as many pixels in another form. This makes a copy that works: ffmpeg -i large.mp4 -vf "scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 256k good-copy.mp4');
+  assert.equal(large.said.replaceAll(`${dir.replaceAll("\\", "/")}/`, ""), 'easysfxkit: The picture of "large.mp4" is 6400 by 3600, and easysfxkit takes one of 6144 by 3456 at most, or as many pixels in another form. This makes a copy that works: ffmpeg -i large.mp4 -vf "scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -aac_coder twoloop -b:a 256k good-copy.mp4');
   assert.deepEqual([large.code, large.json.ok], [2, false]);
   small(large);
   // Ten minutes of 1920 by 1080 at 240 a second.
