@@ -85,6 +85,27 @@ test("a WebM comes back as a WebM with Opus, and a look in a run's own folder ta
   assert.deepEqual(fs.readdirSync(path.join(home, "mine")).sort(), ["SOUNDS.md", "moments.json", "sheet-1.png"]);
 });
 
+test("a picture some players do not take in an MP4 is told of, with the command of a copy they take, and one in H.264 is not", () => {
+  const home = place();
+  const said = JSON.parse(ok(withParams({ video: "demo.mp4", json: true }, { cwd: home })));
+  const note = said.notes.filter((one) => one.startsWith("video.mp4's picture is "));
+  assert.equal(note.length, 1);
+  assert.match(note[0], /^video\.mp4's picture is MPEG-4, copied as it was: Chrome shows no picture\. This makes a copy that plays there: ffmpeg -i video\.mp4 /);
+  const out = path.join(home, said.dir);
+  const [, line] = /This makes a copy that plays there: `(ffmpeg -i [^`]+)`\.$/m.exec(fs.readFileSync(path.join(out, "SOUNDS.md"), "utf8"));
+  assert.ok(note[0].endsWith(line), line);
+  const words = line.match(/"[^"]*"|\S+/g).slice(1).map((one) => one.replace(/^"|"$/g, ""));
+  const copy = spawnSync(FFMPEG, ["-hide_banner", "-nostdin", "-v", "error", ...words], { cwd: out, encoding: "utf8" });
+  assert.equal(copy.status, 0, copy.stderr);
+  assert.match(spawnSync(FFMPEG, ["-hide_banner", "-i", path.join(out, "video-copy.mp4")], { encoding: "utf8" }).stderr, /Video: h264 .*yuv420p[\s\S]*Audio: aac/);
+  // The fields of a camcorder's film are made whole frames in the copy.
+  const tape = place("tape.mov", film("tape.mov", { seconds: 5, codec: ["-c:v", "mpeg2video", "-q:v", "4", "-vf", "setfield=tff", "-flags", "+ilme+ildct"], sound: music }));
+  const [fields] = JSON.parse(ok(withParams({ video: "tape.mov", json: true }, { cwd: tape }))).notes.filter((one) => one.startsWith("video.mp4's picture is MPEG-2, "));
+  assert.match(fields, / ffmpeg -i video\.mp4 -vf "bwdif=mode=send_frame:deint=all,scale=/);
+  const usual = place("usual.mp4", film("usual.mp4", { seconds: 5, codec: ["-c:v", "libx264", "-pix_fmt", "yuv420p"], sound: music }));
+  assert.deepEqual(JSON.parse(ok(withParams({ video: "usual.mp4", json: true }, { cwd: usual }))).notes.filter((one) => /picture is|makes a copy/.test(one)), []);
+});
+
 test("the call a run offers goes through as it stands: after a run it makes the same video beside it, after a look the video that look was of, and a look the user changed by skip and add gives the changed one", () => {
   const home = place();
   const call = (params) => JSON.parse(ok(withParams({ json: true, ...params }, { cwd: home })));

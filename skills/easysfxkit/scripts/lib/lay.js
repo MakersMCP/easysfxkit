@@ -13,6 +13,7 @@ const { samplesOf } = require("./mix");
 const { inThread } = require("./thread");
 const { SOUND, encode, mux } = require("./video");
 const { look } = require("./check");
+const { copiedWords } = require("./players");
 
 // The most a sample of the sum may be, dBTP, and how many times the sound is
 // coded at most to stay under it.
@@ -104,6 +105,9 @@ async function lay(info, track, moments, { level, keysLevel }, run) {
 
   const notes = [];
   if (info.subtitles) notes.push(`The video's subtitles are not in the new one`);
+  // A WebM comes back as the WebM it was, and plays where that did.
+  const copied = info.container === "mp4" && copiedWords(file, info).replace(/\.$/, "");
+  if (copied) notes.push(copied);
   if (info.stands !== null) notes.push(`The video's last picture comes at ${info.stands.toFixed(2)} s and stands to its end at ${info.seconds.toFixed(2)} s, and only the length the file states says so`);
   for (const alone of [false, true]) {
     const back = gave.filter((one) => one.held > 1 && one.alone === alone).map((one) => one.held);

@@ -55,8 +55,9 @@ function kept(video, effects, L, R = L, off = 0.05, { start = 0, ticks = 0 } = {
     assert.ok(Math.abs(laidOn) < 0.3, `the effects are ${laidOn.toFixed(3)} dB off on the ${side}`);
   }
 }
-// The notes of the sound that was read and of the laying, as the run gives them.
-const notesOf = ({ track, laid: got }) => [...(track ? track.notes : []), ...got.notes];
+// The notes of the sound that was read and of the laying, as the run gives them, but the
+// one on the picture: the films here are MPEG-4, which some players do not take.
+const notesOf = ({ track, laid: got }) => [...(track ? track.notes : []), ...got.notes].filter((note) => !note.startsWith("video.mp4's picture is MPEG-4, "));
 const long = (video) => heard(video).L.length / RATE;
 
 // What a sound is by itself, measured in the effects, lies near what was asked
@@ -64,12 +65,13 @@ const long = (video) => heard(video).L.length / RATE;
 const about = (sounds, want, off = 1) => sounds.forEach(({ lufs }, i) => assert.ok(Math.abs(lufs - want) <= off, `sound ${i}: ${lufs} LUFS, not ${want}`));
 
 test("a video with no sound gets the effects alone, a click at about -24 LUFS", async () => {
-  const { laid: got, track, video, effects } = await laid(bare(), CLICKS);
+  const all = await laid(bare(), CLICKS);
+  const { laid: got, track, video, effects } = all;
   assert.equal(track, null);
   assert.equal(got.before, null);
   about(got.sounds, -24);
   assert.deepEqual(got.sounds.map(({ held }) => held), [0, 0, 0]);
-  assert.deepEqual(got.notes, []);
+  assert.deepEqual(notesOf(all), []);
   assert.deepEqual(got.sounds.map(({ n, letter, kind, sound, time }) => [n, letter, kind, sound, time]), [[1, null, "click", "click", 1], [2, null, "click", "click", 2], [3, null, "popup", "pop", 3]]);
   const [a, b] = [heard(video).L, heard(effects).L];
   assert.ok(Math.abs(gains(a, [b, made(4, (t) => Math.sin(5000 * t))])[0]) < 0.1);
@@ -77,10 +79,10 @@ test("a video with no sound gets the effects alone, a click at about -24 LUFS", 
 });
 
 test("the old sound is what it was, to 0.05 dB on each side, in place, with the effects on it", async () => {
-  const { laid: got, video, effects } = await laid(sounding("stereo.mov", bare(), [left, right]), CLICKS);
-  kept(video, effects, left, right);
-  assert.equal(got.before.heard, "sound");
-  assert.deepEqual(got.notes, []);
+  const got = await laid(sounding("stereo.mov", bare(), [left, right]), CLICKS);
+  kept(got.video, got.effects, left, right);
+  assert.equal(got.laid.before.heard, "sound");
+  assert.deepEqual(notesOf(got), []);
 });
 
 test("the picture is the video's, packet for packet, and shown at the same times", async () => {

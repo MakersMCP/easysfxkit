@@ -14,6 +14,7 @@ const { these, count, kindName, typedBy, CLOSE } = require("./moments");
 const { ALONE, KINDS, LOOK_MOST, LEAD, TRAIL } = require("./words");
 const { SURE } = require("./list");
 const { PICTURES } = require("./look");
+const { COMMAND } = require("./players");
 
 const secs = (t) => t.toFixed(2);
 const round = (x, places) => Math.round(x * 10 ** places) / 10 ** places;
@@ -419,15 +420,16 @@ function summary(result) {
 const ticks = (text, least) => "`".repeat(Math.max(least, ...(text.match(/`+/g) || []).map((run) => run.length + 1)));
 const code = (text) => (text.includes("`") ? `${ticks(text, 2)} ${text} ${ticks(text, 2)}` : `\`${text}\``);
 
-// A note as SOUNDS.md has it: prose through md(), and a call or a parameter it
-// offers as code, to be copied as it stands.
+// A note as SOUNDS.md has it: prose through md(), and a call, a parameter or a command
+// it offers as code, to be copied as it stands.
 const PARAMETER = /("[a-z-]+": (?:\["[^"`\\]*"(?:, "[^"`\\]*")*\]|"[^"`\\]*"))/;
 function coded(note, calls) {
   for (const [one, params] of calls) {
     const at = note.indexOf(one);
     if (at >= 0) return `${coded(note.slice(0, at), calls)}${code(oneLine(callFromHere(params)))}${coded(note.slice(at + one.length), calls)}`;
   }
-  return note.split(PARAMETER).map((part, i) => (i % 2 ? code(oneLine(part)) : md(part))).join("");
+  const asCode = (text, pattern, rest) => text.split(pattern).map((part, i) => (i % 2 ? code(oneLine(part)) : rest(part))).join("");
+  return asCode(note, COMMAND, (part) => asCode(part, PARAMETER, md));
 }
 
 // SOUNDS.md. Names go through md(), a call stands in a fence of its own that no

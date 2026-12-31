@@ -178,7 +178,7 @@ const endOf = (info, n) => {
 };
 // The pictures `chosen` takes, up to the time `end`, w by h in `format`, for one
 // output of a call; `clock` is the last of its filters, and `matrix` what its colors
-// are read by, where the video does not say (matrixOf() in probe.js).
+// are read by, where the video does not say (storedAs() in probe.js).
 const taking = (chosen, end, { w, h }, format, clock, matrix = null) => ["-map", "0:V:0", "-vf", [`trim=end=${end.toFixed(6)}`, `select=${chosen}`, `scale=${w}:${h}:flags=area${matrix ? `:in_color_matrix=${matrix}` : ""}`, `format=${format}`, clock].join(",")];
 // As raw points: one picture every thousand seconds on a clock of its own, so that
 // none is left out or given twice. ffmpeg writes a picture again for as long as it

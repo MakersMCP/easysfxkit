@@ -76,7 +76,7 @@ easysfxkit-demo/
 ```
 
 - The picture is copied, never encoded again: the video has the same pictures at the same distances, and starts with the first of them. A video that was turned on a phone stays turned.
-- VP8, and VP9 or AV1 from a WebM or a Matroska file, come back as `video.webm` with Opus. Every other picture comes back as `video.mp4` with AAC.
+- VP8, and VP9 or AV1 from a WebM or a Matroska file, come back as `video.webm` with Opus. Every other picture comes back as `video.mp4` with AAC. Where some players do not take that picture in an MP4, as QuickTime Player does not open VP9, a note names them and gives the command of a copy that plays there.
 - A silent recording of a screen in WebM or Matroska, as a browser makes it, can say how long its last picture stands by the file's length alone: the video then runs to there, and a sound can lie on that last screen.
 - The sound is encoded once more, at 256 kb/s, as the effects are in it now. Its loudness is not touched, but a sound that was on one side alone is on both now, which a meter reads as 3 LUFS more. A mono sound becomes two equal sides.
 - A video with more than one sound track gives the new one all of them that a player plays together, as one, each as loud beside the others as in the video. A Mac's recorder can write the computer's sound on one track and the microphone on another. A note says which tracks the new video has, and of several how loud each is; `sound-tracks`, as `2` or `"1,2"`, takes the ones you name. Where the tracks go over -1 dBTP together, all of them are turned down by the same few dB, and a note says by how many.

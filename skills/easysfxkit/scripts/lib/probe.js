@@ -345,31 +345,33 @@ async function sizeOf(file, input, turn) {
   return { width, height };
 }
 
-// The matrix the picture's colors are read by, for a scale of ffmpeg's to be told, or
-// null where the picture says it itself, or is stored as red, green and blue or grey
-// and has none. A recorder can leave it out, and ffmpeg then reads every size as
+// How the picture is stored: the format of its pixels, the curve of its light, which of two
+// fields its first frame shows first, and the matrix its colors are read by, for a scale of
+// ffmpeg's to be told, or null where the picture says it itself, or is stored as red, green
+// and blue or grey and has none. A recorder can leave it out, and ffmpeg then reads every size as
 // BT.601, where players take BT.709 from 720 lines on, so the sheet showed other
 // colors than the video does. Asked of the first frame itself (showinfo); where ffmpeg
 // does not say, its own rule stays. The file's tags are anybody's words and can hold
 // such a line too: ffmpeg lists them before the frame, so the last line counts, and
 // not again after it (-map_metadata).
 const RGB_FORMATS = /^(rgb|bgr|argb|abgr|rgba|bgra|gbr|0rgb|0bgr|rgb0|bgr0|pal8|ya8|gray)/;
-const SHOWN = /^\[Parsed_showinfo_0 @ [^\]\n]+\] .*?\bfmt:(\S+)/gm;
+const SHOWN = /^\[Parsed_showinfo_0 @ [^\]\n]+\] .*?\bfmt:(\S+)(?:.*? i:([PTB])\b)?/gm;
 const STORED = /^\[Parsed_showinfo_0 @ [^\]\n]+\] *color_range:\S+ color_space:(\S+) color_primaries:(\S+) color_trc:(\S+)/gm;
-async function matrixOf(input, height) {
+async function storedAs(input, height) {
+  const unsaid = { matrix: null, pixFmt: "", transfer: "", fields: "" };
   let said;
   try {
     said = (await run(["-v", "info", "-nostats", ...DECODE, ...input, "-map", "0:V:0", "-map_metadata", "-1", "-map_chapters", "-1", "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"])).stderr;
   } catch (err) {
     if (err.unstarted || err.stopped) throw err;
-    return null;
+    return unsaid;
   }
   const [format, stored] = [SHOWN, STORED].map((line) => [...said.matchAll(line)].pop());
-  if (!format || !stored || RGB_FORMATS.test(format[1])) return null;
+  if (!format || !stored) return unsaid;
   const [, space, primaries, transfer] = stored;
-  if (!/^(unknown|reserved)$/.test(space)) return null;
-  if (/bt2020/.test(primaries) || /smpte2084|arib-std-b67/.test(transfer)) return "bt2020";
-  return height >= 720 ? "bt709" : null;
+  const own = RGB_FORMATS.test(format[1]) || !/^(unknown|reserved)$/.test(space);
+  const wide = /bt2020/.test(primaries) || /smpte2084|arib-std-b67/.test(transfer);
+  return { matrix: own ? null : wide ? "bt2020" : height >= 720 ? "bt709" : null, pixFmt: format[1], transfer, fields: { T: "tt", B: "bb" }[format[2]] || "" };
 }
 
 // The sound tracks a run hears of a video, out of all its `tracks`, how many channels
@@ -554,7 +556,7 @@ async function probe(file, { sound = true, asked = null } = {}) {
   const stands = whole > seconds + 0.5 && whole <= seconds + 3600 && !(sounds.length && (await heard(input)));
   // After sizeOf(), so that one ffmpeg alone holds pictures. By the lines the file
   // stores, whichever way it is turned to be shown.
-  const matrix = await matrixOf(input, Number((picture.dimensions || "").split("x")[1]));
+  const stored = await storedAs(input, Number((picture.dimensions || "").split("x")[1]));
 
   // A steady rate from the first frame to the last, which a timebase in
   // whole milliseconds rounds no frame of; else frames over the time.
@@ -569,7 +571,7 @@ async function probe(file, { sound = true, asked = null } = {}) {
     codec: picture.codec_id,
     ...size,
     turn,
-    matrix,
+    ...stored,
     seconds: micro(stands ? whole : seconds),
     // When its last picture comes, where the file's length alone says how long that
     // one stands, else null.
