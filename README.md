@@ -146,6 +146,18 @@ In Claude Code it can be a plugin instead:
 /plugin install easysfxkit@easysfxkit
 ```
 
+In Pi it is one package:
+
+```bash
+pi install npm:easysfxkit
+```
+
+In DeepSeek Harness it is a plugin of a profile, here of `web`:
+
+```bash
+dsh plugin --profile web add easysfxkit
+```
+
 Then ask as usual:
 
 > Put click sounds on demo.mp4, at 3.2 and 7.8 seconds, and typing from 9 to 11
