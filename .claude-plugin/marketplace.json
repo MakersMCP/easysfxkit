@@ -8,7 +8,7 @@
     {
       "name": "easysfxkit",
       "description": "Puts clicks, keys and other small sounds, made by its own code, on the exact moments of a finished demo video, under the sound it has, with its picture copied as it is, and shows every moment on a sheet.",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "source": "./",
       "skills": [
         "./skills/easysfxkit"
